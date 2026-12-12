@@ -14,8 +14,8 @@ BEGIN
     FROM (
       SELECT id_unico,
              ST_Distance(
-               ST_Centroid(ST_Transform(geom,952019)),
-               ST_SetSRID(ST_MakePoint(c[1],c[2]),952019)
+               ST_Centroid(ST_Transform(geom,10857)),
+               ST_SetSRID(ST_MakePoint(c[1],c[2]),10857)
              ) AS d
       FROM (
         SELECT id_unico, geom, grid_ibge22.name_to_xyLcenter(id_unico) c

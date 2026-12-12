@@ -28,15 +28,15 @@ CREATE TABLE grade_id04_teste1 AS
  SELECT gid, nome_1km,
         p[2]||'-'||p[3] AS nome_xy,
         c[1]||'-'||c[2] AS centro_xy,
-        ST_SetSRID( ST_MakePoint(p[2],p[3]),952019) pt_ref,
-        ST_SetSRID( ST_MakePoint(c[1],c[2]),952019) pt_center,
+        ST_SetSRID( ST_MakePoint(p[2],p[3]),10857) pt_ref,
+        ST_SetSRID( ST_MakePoint(c[1],c[2]),10857) pt_center,
         grid_ibge10.draw_cell( c[1], c[2], CASE WHEN p[1]=6 THEN 100 ELSE 500 END) AS geom
  FROM (
   SELECT nome_1km, grid_ibge10.name_to_gid(id_unico) as gid,
          grid_ibge10.name_to_parts_normalized(id_unico) p,
          grid_ibge10.name_to_center(id_unico) c,
          geom2 as geom
-  FROM (SELECT *, st_transform(geom,952019) as geom2  FROM grade_id04 ) t1
+  FROM (SELECT *, st_transform(geom,10857) as geom2  FROM grade_id04 ) t1
  ) t2
  LIMIT 29000
 ; -- pode reduzir LIMIT, é só para visualizar algo no Sul do Brasil com QGIS
@@ -64,7 +64,7 @@ Por fim, podemos confirmar no QGIS que da grade de 5KM em diante (10KM, 50KM, et
 DROP TABLE IF EXISTS grade_id04_5km;
 CREATE TABLE grade_id04_5km AS
  SELECT gid, p[2]||'-'||p[3] AS pt, n,
-        ST_SetSRID( ST_MakePoint(p[2],p[3]),952019) pt_geom,
+        ST_SetSRID( ST_MakePoint(p[2],p[3]),10857) pt_geom,
         geom -- bordas da união dos componentes (células 5KM parciais)
  FROM (
   SELECT grid_ibge10.name_to_gid(nome_5km) as gid, n,
@@ -125,7 +125,7 @@ Algumas funções de biblioteca trabalham em sistemas de coordenadas diferentes,
 
 Transformações padronizadas:
 
-* **(*lat,lon,uncert*)→(*x,y,L*)** &nbsp; Implementada por `ST_Transform(geom,952019)` e `uncertain_to_size(uncert)`.
+* **(*lat,lon,uncert*)→(*x,y,L*)** &nbsp; Implementada por `ST_Transform(geom,10857)` e `uncertain_to_size(uncert)`.
 
 * **(*x,y,L*)→(*i,j,s*)** &nbsp; A rigor não transforma, mas "colapsa" todos os pontos *XY* da célula em seu *IJ*. Implementada por `xyL_collapseTo_ijS(x,y,L)`.
 
@@ -250,11 +250,12 @@ Apoio à manipulação LatLong e GeoURI:
 * `geoURI_to_gid(geoURI text, L int DEFAULT 5) → bigint`:
 
 Geometria da célula em Albers:
-* `draw_cell(gid)`: desenha a célula identificada por seu *gid*.
-* `draw_cell(x_ref,y_ref,L)`: desenho arbitrário de uma célula de nível *L* a partir do suposto ponto de referência.
-* `draw_cell(name)`: desenha a célula identificada por seu nome IBGE.
-* `draw_cell_center(gid)`: desenha ponto do centro?
-* `draw_cell_center(name)`: ? ... ver `name_to_xyLcenter()`
+* `draw_cell(gid, p_srid_out)`: desenha a célula identificada por seu *gid*.
+* `draw_cell(cx, cy, r, p_srid_out)`: desenho arbitrário de um quadrado de meio-lado *r* centrado em (*cx*,*cy*), coordenadas EPSG:10857.
+* `draw_cell(name, p_srid_out)`: desenha a célula identificada por seu nome IBGE.
+* `draw_cell_center(gid, p_srid_out)` e `draw_cell_center(name, p_srid_out)`: ponto central da célula.
+
+Em todas, o parâmetro opcional `p_srid_out` é o SRID da geometria devolvida: o *default* 10857 (SIRGAS 2000 / Brazil Albers, a projeção da grade) dá o quadrado exato em metros; 4326 dá lat/long WGS84, adequado a GeoJSON e mapas web; 4674 dá lat/long SIRGAS 2000. Exemplo: `draw_cell(gid, 4326)`.
 
 API:
 * `api.resolver_geo_uri(geouri text) → JSONb`: devolve diversas informações sobre o ponto e a célula onde está contido.
@@ -274,7 +275,7 @@ API:
 
 * `search_cell(p_x real, p_y real, p_level smallint)`: idem `search_xy10()` porém partindo das coordenadas XY Albers.
 
-* `draw_cell(gid bigint)`: desenha célula identificada por *gid*.
+* `draw_cell(gid bigint, p_srid_out int DEFAULT 10857)`: desenha célula identificada por *gid*, no SRID `p_srid_out`.
 -->
 
 ### API em OSM.codes
