@@ -1,107 +1,167 @@
 ##
-## Grade Estatística IBGE, downloads e construção da sua Representação Compacta
+## Grade Estatística IBGE, downloads e construção da sua Representação Compacta.
+## Censo 2022 no schema grid_ibge22, Censo 2010 no schema grid_ibge10 (podem coexistir na mesma base).
 ##
 
 pg_uri=postgres://postgres@localhost
 pg_db=ibge
+PG=$(pg_uri)/$(pg_db)
+LIB10=sed -E 's/\bgrid_ibgeXX\b/grid_ibge10/g'
+LIB22=sed -E 's/\bgrid_ibgeXX\b/grid_ibge22/g'
 
-info:
+## Alvo padrão: o censo mais recente.
+default: censo2022
+
+help:
 	@echo "------------"
-	@echo "Builds the Compact IBGE's Grade Estatística do Censo de 2010"
+	@echo "Grade Estatística IBGE Compacta - base '$(pg_db)' (mude com pg_db=NomeDaBase)"
 	@echo "------------"
-	@echo "Builds database '$(pg_db)' with psql, change with pg_db=DatabaseName"
-	@echo "Possible targets for this git package:"
-	@echo " * all1: build all by alternative 1, downloading original grid"
-	@echo " * all2: build all by alternative 2, from zip file"
-	@echo " * sql_prepare: build and prepare database with pubLib"
-	@echo " * grid_orig_get: download and build the original Grade IBGE on database"
-	@echo " * grid_alt1_fromOrig: builds by alternative 1, from original, the Compact IBGE grid"
-	@echo " * grid_alt2_fromZip: builds, by alternative 2, from Zip, the Compact IBGE grid"
-	@echo "Optional targets for alternative 1:"
-	@echo " * grid_alt1_checksums: create TXT files of checksums, from IBGE downloads"
-	@echo " * grid_alt1_toZip: generates the compact Zip after build from new original version"
-	@echo " * grid_alt1_clean: remove all IBGE tables and files"
-	@echo " * validate: validates dtapackage"
-	@echo " * grid_toGeoJSON: save GeoJSON file for level1"
+	@echo "Alvos principais:"
+	@echo " * make (sem alvo) ou make censo2022: carrega o Censo 2022 a partir do zip (schema grid_ibge22)"
+	@echo " * censo2010: carrega o Censo 2010 a partir do zip (schema grid_ibge10)"
+	@echo " * all: carrega os dois censos, após confirmação (ou: make all CONFIRM=s)"
+	@echo "Reconstrução a partir dos originais do IBGE (download dos shapefiles, demora):"
+	@echo " * censo2022_fromOrig: baixa, carrega em orig_ibge22, gera grid_ibge22 e homologa"
+	@echo " * censo2010_fromOrig: idem para 2010 (originais em public.grade_idQQ)"
+	@echo " * censo2022_toZip, censo2010_toZip: gravam o CSV zipado em /tmp"
+	@echo "Outros: api, validate, censo2010_checksums, grid_toGeoJSON, censo2010_clean"
+	@echo "Compatibilidade: all1 = censo2010_fromOrig, all2 = censo2010"
 
+## Alvos abstratos:
 
-## Abstract targets:
+all:
+	@printf "Você tem certeza que quer carregar os dois censos (2010 e 2022) na base '$(pg_db)'? [s/N] "; \
+	if [ -n "$(CONFIRM)" ]; then r="$(CONFIRM)"; echo "$$r"; else read r; fi; \
+	case "$$r" in \
+	  s|S|sim|Sim|SIM|y|Y|yes) $(MAKE) censo2010 && $(MAKE) censo2022 ;; \
+	  *) echo "Cancelado. Para um só censo use 'make censo2022' ou 'make censo2010'." ;; \
+	esac
 
-all1: sql_prepare grid_orig_get grid_alt1_fromOrig grid_homolog
+censo2022: sql_prepare grid22_lib grid22_fromZip grid22_asserts api
 
-all2: sql_prepare grid_alt2_fromZip
+censo2010: sql_prepare grid10_lib grid10_fromZip grid10_asserts api
 
-grid_alt1_clean: grid_alt1_clean_sql grid_alt1_clean_files
+censo2022_fromOrig: sql_prepare grid22_orig_get grid22_lib grid22_fromOrig grid22_asserts api grid22_homolog
 
-## Concrete builder targets:
+censo2010_fromOrig: sql_prepare grid10_orig_get grid10_lib grid10_fromOrig grid10_asserts api grid10_homolog
+
+all1: censo2010_fromOrig
+
+all2: censo2010
+
+## Preparo da base (idempotente):
 
 sql_prepare:
-	psql $(pg_uri) -c "CREATE DATABASE $(pg_db)"
-	psql $(pg_uri)/$(pg_db) < step2/pubLib02-aggregate.sql
-	psql $(pg_uri)/$(pg_db) < step2/pubLib03-admin.sql
-	psql $(pg_uri)/$(pg_db) < step2/pubLib03-json.sql
-	psql $(pg_uri)/$(pg_db) < step2/pubLib05-postGis.sql
-	psql $(pg_uri)/$(pg_db) < step2/pubLib06-geoJSON.sql
+	@psql $(pg_uri) -tAc "SELECT 1 FROM pg_database WHERE datname='$(pg_db)'" | grep -q 1 \
+	  || psql $(pg_uri) -c "CREATE DATABASE $(pg_db)"
+	psql $(PG) -q < step2/pubLib02-aggregate.sql
+	psql $(PG) -q < step2/pubLib03-admin.sql
+	psql $(PG) -q < step2/pubLib03-json.sql
+	psql $(PG) -q < step2/pubLib05-postGis.sql
+	psql $(PG) -q < step2/pubLib06-geoJSON.sql
 
-grid_orig_get:
-	@echo " (cuidado se a base não for $(pg_db)=IBGE, editar step3)"
+api:
+	psql $(PG) -q < step8_api.sql
+
+## Censo 2022 (schema grid_ibge22; originais em orig_ibge22):
+
+grid22_lib:
+	@echo "-- biblioteca e tabela do Censo 2022 (recria o schema grid_ibge22)"
+	$(LIB22) step4_prepareGridLibs.sql | psql $(PG) -q
+	psql $(PG) -q < step4b_censo2022.sql
+
+grid22_fromZip: ../data/grid_ibge_censo2022_info.zip
+	unzip -o -d /tmp ../data/grid_ibge_censo2022_info.zip
+	psql $(PG) < step5opt2_fromCsv2022.sql
+	rm -f /tmp/grid_ibge_censo2022_info.csv
+
+grid22_asserts:
+	$(LIB22) step6_asserts.sql | psql $(PG) -q
+
+grid22_orig_get:
+	sh step1_download_IBGE2022.sh
+	PGURI=$(PG) sh step3_build_IBGE2022.sh
+
+grid22_fromOrig:
+	psql $(PG) < step5opt1_fromOriginal2022.sql
+
+grid22_homolog:
+	psql $(PG) < step7_homolog2022.sql
+
+censo2022_toZip:
+	@echo "-- gravando CSV e ZIP da grade compacta 2022:"
+	rm -f /tmp/grid_ibge_censo2022_info.csv /tmp/grid_ibge_censo2022_info.zip
+	psql $(PG) -c "\copy (SELECT * FROM grid_ibge22.censo2022_info ORDER BY gid&7, gid) TO '/tmp/grid_ibge_censo2022_info.csv' CSV HEADER"
+	zip -j /tmp/grid_ibge_censo2022_info.zip /tmp/grid_ibge_censo2022_info.csv
+	md5sum /tmp/grid_ibge_censo2022_info.zip
+	@echo "Zip gravado em /tmp; copie para ../data e atualize o hash no datapackage.yaml"
+
+## Censo 2010 (schema grid_ibge10; originais em public.grade_idQQ):
+
+grid10_lib:
+	@echo "-- biblioteca e tabela do Censo 2010 (recria o schema grid_ibge10)"
+	$(LIB10) step4_prepareGridLibs.sql | psql $(PG) -q
+	psql $(PG) -q < step4b_censo2010.sql
+
+grid10_fromZip: ../data/grid_ibge_censo2010_info.zip
+	unzip -o -d /tmp ../data/grid_ibge_censo2010_info.zip
+	psql $(PG) < step5opt2_fromCsv.sql
+	rm -f /tmp/grid_ibge_censo2010_info.csv
+
+grid10_asserts:
+	$(LIB10) step6_asserts.sql | psql $(PG) -q
+
+grid10_orig_get:
+	@echo " (cuidado se a base não for $(pg_db)=ibge, editar step3)"
 	sh step1_download_IBGE.sh
 	sh step3_build_IBGE.sh
 
-grid_alt1_fromOrig:
-	psql $(pg_uri)/$(pg_db) < step4_prepareGridLibs.sql
-	psql $(pg_uri)/$(pg_db) < step5opt1_fromOriginal.sql
-	psql $(pg_uri)/$(pg_db) < step6_asserts.sql
+grid10_fromOrig:
+	psql $(PG) < step5opt1_fromOriginal.sql
 
-grid_alt2_fromZip: ../data/grid_ibge_censo2010_info.zip
-	@echo "recuperando dados do git no PostgreSQL"
-	psql $(pg_uri)/$(pg_db) < step4_prepareGridLibs.sql
-	unzip -d /tmp  ../data/grid_ibge_censo2010_info.zip
-	psql $(pg_uri)/$(pg_db) < step5opt2_fromCsv.sql
-	rm -f /tmp/grid_ibge_censo2010_info.csv
-	psql $(pg_uri)/$(pg_db) < step6_asserts.sql
+grid10_homolog: ../data/step7a_homolog.txt
+	@echo "Reproduzindo os testes de homologação contra IBGE original (pode demorar)"
+	cp ../data/ptCtrl.csv /tmp
+	psql $(PG) < step7a_homologLite.sql > /tmp/br_ibge_step7a_homolog.txt
+	@echo " ... Conferindo por diff se bate com a última versão postada:"
+	diff ../data/step7a_homolog.txt /tmp/br_ibge_step7a_homolog.txt
 
-## Concrete optional targets:
-grid_alt1_checksums:
+censo2010_toZip:
+	@echo "-- gravando CSV e ZIP da grade compacta 2010:"
+	rm -f /tmp/grid_ibge_censo2010_info.csv /tmp/grid_ibge_censo2010_info.zip
+	psql $(PG) -c "\copy (SELECT * FROM grid_ibge10.censo2010_info ORDER BY gid&7, gid) TO '/tmp/grid_ibge_censo2010_info.csv' CSV HEADER"
+	zip -j /tmp/grid_ibge_censo2010_info.zip /tmp/grid_ibge_censo2010_info.csv
+	md5sum /tmp/grid_ibge_censo2010_info.zip
+	@echo "Zip gravado em /tmp"
+
+censo2010_checksums:
 	@echo "Calculating checksums of original file"
 	cd /tmp/sandbox/ibge_grade; md5sum grade_id*.zip > /tmp/sandbox/md5sum.txt
 	cd /tmp/sandbox/ibge_grade; sha256sum grade_id*.zip > /tmp/sandbox/sha256sum.txt
 	@echo "Use diff to compare with git checks"
 
-grid_alt1_toZip:
-	@echo "-- creating CSV and ZIP of new grid:"
-	psql $(pg_uri)/$(pg_db) -c "CREATE extension IF NOT EXISTS adminpack"
-	psql $(pg_uri)/$(pg_db) -c "SELECT pg_catalog.pg_file_unlink('/tmp/grid_ibge_censo2010_info.csv') AS rm_csv_file"
-	psql $(pg_uri)/$(pg_db) -c "COPY (SELECT * FROM grid_ibge.censo2010_info ORDER BY gid&7, gid) TO '/tmp/grid_ibge_censo2010_info.csv' CSV HEADER"
-	rm -f /tmp/grid_ibge_censo2010_info.zip
-	zip -j /tmp/grid_ibge_censo2010_info.zip /tmp/grid_ibge_censo2010_info.csv
-	@echo "Saved zip at /tmp"
+grid_toGeoJSON:
+	@echo "-- GeoJSON 500KM and 100KM grids (Censo 2010):"
+	rm -f /tmp/grid_ibge500km.geojson /tmp/grid_ibge100km.geojson
+	psql $(PG) -c "SELECT * FROM vw_write_grid_ibge500km"
+	psql $(PG) -c "SELECT * FROM vw_write_grid_ibge100km"
 
 validate:
 	frictionless validate ../datapackage.yaml
 
-grid_toGeoJSON:
-	@echo "-- ASSERTs and GeoJSON generation:"
-	psql $(pg_uri)/$(pg_db) < step6_asserts.sql
-	@echo "GeoJSON 500KM and 100KM grids:"
-	psql $(pg_uri)/$(pg_db) -c "SELECT pg_catalog.pg_file_unlink('/tmp/grid_ibge500km.geojson') AS rm_csv_file100km"
-	psql $(pg_uri)/$(pg_db) -c "SELECT pg_catalog.pg_file_unlink('/tmp/grid_ibge100km.geojson') AS rm_csv_file500km"
-	psql $(pg_uri)/$(pg_db) -c "SELECT * FROM vw_write_grid_ibge500km"
-	psql $(pg_uri)/$(pg_db) -c "SELECT * FROM vw_write_grid_ibge100km"
+## Limpeza (Censo 2010):
 
-grid_homolog: ../data/step7a_homolog.txt
-	@echo "Reproduzindo os testes de homologação contra IBGE original (pode demorar)"
-	cp ../data/ptCtrl.csv /tmp
-	psql $(pg_uri)/$(pg_db) < step7a_homologLite.sql > /tmp/br_ibge_step7a_homolog.txt
-	@echo " ... Conferindo por diff se bate com a última versão postada:"
-	diff ../data/step7a_homolog.txt /tmp/br_ibge_step7a_homolog.txt
+censo2010_clean: censo2010_clean_sql censo2010_clean_files
 
-## Concrete cleaner targets:
-
-grid_alt1_clean_sql:
+censo2010_clean_sql:
 	@echo "Drops the original grid tables, remaining only the compact one"
-	psql $(pg_uri)/$(pg_db) < step6_dropOldIBGE.sql
+	psql $(PG) < step6_dropOldIBGE.sql
 
-grid_alt1_clean_files:
+censo2010_clean_files:
 	@echo "Delete the original grid shapefiles"
 	rm -r /tmp/sandbox/ibge_grade/
+
+.PHONY: default help all censo2022 censo2010 censo2022_fromOrig censo2010_fromOrig all1 all2 \
+	sql_prepare api grid22_lib grid22_fromZip grid22_asserts grid22_orig_get grid22_fromOrig grid22_homolog \
+	censo2022_toZip grid10_lib grid10_fromZip grid10_asserts grid10_orig_get grid10_fromOrig grid10_homolog \
+	censo2010_toZip censo2010_checksums grid_toGeoJSON validate censo2010_clean censo2010_clean_sql censo2010_clean_files

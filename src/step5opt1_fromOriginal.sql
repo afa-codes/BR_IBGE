@@ -5,7 +5,7 @@
 -- -- -- -- -- -- -- -- -- -- --
 -- Processo de ingestão completo:
 
-CREATE or replace FUNCTION grid_ibge.censo2010_info_load(
+CREATE or replace FUNCTION grid_ibge10.censo2010_info_load(
   p_tabgrade text,
   p_add_levels boolean DEFAULT false
 ) RETURNS text AS $f$
@@ -20,7 +20,7 @@ BEGIN
     -- sumarização para agregar grades mais grosseiras:
     qsub := qsub  ||  format($$
       UNION ALL
-      SELECT grid_ibge.name_to_gid(nome) as gid,
+      SELECT grid_ibge10.name_to_gid(nome) as gid,
              pop::int,
              round(CASE WHEN pop>0 THEN 100.0::real*fem/pop ELSE 0.0 END)::smallint AS pop_fem_perc,
              dom_ocu, true AS is_cache
@@ -31,13 +31,13 @@ BEGIN
       ) core_%2$s
     $$,
     p_tabgrade,
-    'nome_'||lower(grid_ibge.level_to_prefix( nivel )) -- nome da coluna de sumarização
+    'nome_'||lower(grid_ibge10.level_to_prefix( nivel )) -- nome da coluna de sumarização
     );
   END LOOP; -- qsub
 
   q0 := $$
    WITH coredata AS (
-    SELECT grid_ibge.name_to_gid(id_unico) as gid,
+    SELECT grid_ibge10.name_to_gid(id_unico) as gid,
          id_unico, quadrante, pop,
          nome_1km, nome_5km, nome_10km, nome_50km, nome_100km, nome_500km, fem,
          substr(id_unico,1,4)='200M' AS is_200m,
@@ -47,13 +47,13 @@ BEGIN
     FROM  %3$s
    ),
    ins AS (
-   INSERT INTO grid_ibge.censo2010_info(gid, pop, pop_fem_perc, dom_ocu, is_cache)
+   INSERT INTO grid_ibge10.censo2010_info(gid, pop, pop_fem_perc, dom_ocu, is_cache)
      SELECT gid, pop, pop_fem_perc, dom_ocu, is_cache
      FROM coredata
 
      UNION ALL
      -- complementando o 1km:
-     SELECT grid_ibge.name_to_gid(nome_1km) as gid,
+     SELECT grid_ibge10.name_to_gid(nome_1km) as gid,
             pop::int,
             round(CASE WHEN pop>0 THEN 100.0::real*fem/pop ELSE 0.0 END)::smallint AS pop_fem_perc,
             dom_ocu, true AS is_cache -- complementing is cache
@@ -79,7 +79,7 @@ BEGIN
  RETURN p_tabgrade||': '|| r0::text || ' itens inseridos';
 END;
 $f$ LANGUAGE PLpgSQL;
-COMMENT ON FUNCTION grid_ibge.censo2010_info_load
+COMMENT ON FUNCTION grid_ibge10.censo2010_info_load
  IS 'Insere todas as células de um quadrante da Grade Estatística IBGE.';
 
 CREATE or replace VIEW vw_tmp_ibgetabs AS
@@ -90,9 +90,9 @@ CREATE or replace VIEW vw_tmp_ibgetabs AS
 ;
 
 --- INGESTÃO:
-DELETE FROM grid_ibge.censo2010_info; -- is a refresh, ignores old data.
---SELECT grid_ibge.censo2010_info_load('grade_id04',true);  -- false para basico
-SELECT grid_ibge.censo2010_info_load(table_name,true) as msg FROM vw_tmp_ibgetabs;
+DELETE FROM grid_ibge10.censo2010_info; -- is a refresh, ignores old data.
+--SELECT grid_ibge10.censo2010_info_load('grade_id04',true);  -- false para basico
+SELECT grid_ibge10.censo2010_info_load(table_name,true) as msg FROM vw_tmp_ibgetabs;
 
 ---------------------------------
 
@@ -108,23 +108,23 @@ FROM (
   FROM vw_tmp_ibgetabs
   UNION
   SELECT 'Grade compacta', 1,
-         pg_relation_size('grid_ibge.censo2010_info'),
-         pg_relation_lines('grid_ibge.censo2010_info')
+         pg_relation_size('grid_ibge10.censo2010_info'),
+         pg_relation_lines('grid_ibge10.censo2010_info')
 ) t;
 
 -- Células por nível:
-SELECT grid_ibge.gid_to_level(gid) as nivel, COUNT(*) n_compact_cells
-FROM grid_ibge.censo2010_info
+SELECT grid_ibge10.gid_to_level(gid) as nivel, COUNT(*) n_compact_cells
+FROM grid_ibge10.censo2010_info
 GROUP BY 1 ORDER BY 1;
 
 
 -----------
 -- LIMPEZA:
 --   DROP das tabelas listadas em vw_tmp_ibgetabs;
---   DROP FUNCTION grid_ibge.censo2010_info_load;
+--   DROP FUNCTION grid_ibge10.censo2010_info_load;
 --   DROP VIEW vw_tmp_ibgetabs;
 
--- COPY (SELECT * FROM grid_ibge.censo2010_info ORDER BY gid&7, gid) TO '/tmp/grid_ibge_censo2010_info.csv' CSV HEADER;
+-- COPY (SELECT * FROM grid_ibge10.censo2010_info ORDER BY gid&7, gid) TO '/tmp/grid_ibge_censo2010_info.csv' CSV HEADER;
 
 /*
 resource       | tables | tot_bytes  | tot_size | tot_lines | bytes_per_line
@@ -135,8 +135,8 @@ Grade compacta      |      1 |  726556672 | 693 MB   |  13924454 |             5
 
 ibge=#
 ibge=# -- Células por nível:
-ibge=# SELECT grid_ibge.gid_to_level(gid) as nivel, COUNT(*) n_compact_cells
-ibge-# FROM grid_ibge.censo2010_info
+ibge=# SELECT grid_ibge10.gid_to_level(gid) as nivel, COUNT(*) n_compact_cells
+ibge-# FROM grid_ibge10.censo2010_info
 ibge-# GROUP BY 1 ORDER BY 1;
 nivel | n_compact_cells
 -------+-----------------
@@ -149,13 +149,13 @@ nivel | n_compact_cells
 6 |         4610350
 (7 rows)
 
-ibge=# SELECT min(x) x_min, max(x) x_max FROM grid_ibge.mvw_censo2010_info_Xsearch;
+ibge=# SELECT min(x) x_min, max(x) x_max FROM grid_ibge10.mvw_censo2010_info_Xsearch;
   x_min  |  x_max
 ---------+---------
  2805000 | 7650000
 (1 row)
 
-ibge=# SELECT min(y) y_min, max(y) y_max FROM grid_ibge.mvw_censo2010_info_Ysearch;
+ibge=# SELECT min(y) y_min, max(y) y_max FROM grid_ibge10.mvw_censo2010_info_Ysearch;
   y_min  |  y_max
 ---------+----------
  7575000 | 12100000
