@@ -3,6 +3,31 @@ description: Projeto Grade Estatística IBGE Compacta
 profile: data-package
 url: http://git.osm.codes/BR_IBGE
 resources:
+  - path: data/grid_ibge_censo2022_info.zip
+    compression: zip
+    encoding: utf-8
+    format: csv.zip
+    hashing: md5
+    hash: bc37df4360914c15a3e20df7095263bd
+    name: grid_ibge_censo2022_info
+    title: Grade Estatística IBGE Compacta, com dados do Censo de 2022
+    innerpath: grid_ibge_censo2022_info.csv
+    profile: tabular-data-resource
+    schema:
+      fields:
+        - name: gid
+          type: integer
+          title: Geometric (cell) IDentifier
+        - name: pop
+          title: População (habitantes na célula)
+          type: integer
+        - name: dom_ocu
+          title: domicílios ocupados
+          type: integer
+        - name: is_cache
+          title: É 'cache' de sumarização
+          type: string
+    scheme: file
   - path: data/grid_ibge_censo2010_info.zip
     compression: zip
     encoding: utf-8
@@ -52,5 +77,21 @@ resources:
     format: txt
     hashing: md5
     name: sha256sum
+    profile: data-resource
+    scheme: file
+  - path: data/md5sum_2022.txt
+    encoding: utf-8
+    format: txt
+    hashing: md5
+    name: md5sum_2022
+    title: Checksums MD5 dos originais IBGE do Censo 2022
+    profile: data-resource
+    scheme: file
+  - path: data/sha256sum_2022.txt
+    encoding: utf-8
+    format: txt
+    hashing: md5
+    name: sha256sum_2022
+    title: Checksums SHA-256 dos originais IBGE do Censo 2022
     profile: data-resource
     scheme: file
