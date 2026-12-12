@@ -9,6 +9,7 @@ Sumário:
 * [CONVENÇÕES DO IBGE](#convenções-do-ibge)
     * [Estrutura das tabelas](#estrutura-das-tabelas)
     * [Nomenclatura das células](#nomenclatura-das-células)
+* [CENSO 2022](#censo-2022)
 * [DECISÕES DE PROJETO](#decisões-de-projeto)    
 * [ALGORITMOS IMPLANTADOS](#algoritmos-implantados)
     * [Resolução dos identificadores de célula](#resolução-dos-identificadores-de-célula)
@@ -20,7 +21,8 @@ Sumário:
 
 ATALHOS PARA A DISTRIBUIÇÃO DOS DADOS:
 
-* _Download_ da Grade Compacta: [**`grid_ibge_censo2010_info.zip`**](http://git.osm.codes/BR_IBGE/raw/main/data/grid_ibge_censo2010_info.zip)
+* _Download_ da Grade Compacta com dados do **Censo 2022**: [**`grid_ibge_censo2022_info.zip`**](data/grid_ibge_censo2022_info.zip) (ver [CENSO 2022](#censo-2022))
+* _Download_ da Grade Compacta com dados do Censo 2010: [**`grid_ibge_censo2010_info.zip`**](http://git.osm.codes/BR_IBGE/raw/main/data/grid_ibge_censo2010_info.zip)
 * _Download_ da última versão estável deste repositório: ver [releases](http://git.osm.codes/BR_IBGE/releases).
 * GeoJSONs de amostra dos primeiros níveis:
    - "quadrantes" na forma de [grade da cobertura *L0* recortada pela *L5*](http://git.osm.codes/BR_IBGE/blob/main/data/quadrantes.geojson);
@@ -121,6 +123,30 @@ ORDER BY 1;
 O algoritmo foi validado contra células de 200m (flag `is_200m`) e 1km. conforme `id_unico`.  Para as células de 200m foram validadas as coordenadas "X_centro-100" e "Y_centro+100", para células de 1km as coordenadas "X_centro-500" e "Y_centro-500".
 
 A mesma heurística pode ser utilizada para a recuperação de dados a partir do identificador IBGE das células de 200 m e de 1 km. A generalização para células maiores (10 km, 50 km etc.) requer uma avaliação mais detalhada, a seguir.
+
+## CENSO 2022
+
+Em junho de 2025 o IBGE publicou a Grade Estatística atualizada com os dados do Censo Demográfico 2022, em [grade_estatistica/censo_2022](https://geoftp.ibge.gov.br/recortes_para_fins_estatisticos/grade_estatistica/censo_2022/), acompanhada das [Notas metodológicas 01/2025](https://biblioteca.ibge.gov.br/visualizacao/livros/liv102184.pdf). A distribuição original mantém os mesmos 56 quadrantes de 2010, em arquivos `grade_idQQ.zip`, e a mesma nomenclatura de células, de modo que a Grade Compacta de 2022 é produzida pelo mesmo método, na tabela `grid_ibge.censo2022_info`, distribuída em [`grid_ibge_censo2022_info.zip`](data/grid_ibge_censo2022_info.zip). A grade de 2010 permanece disponível, sem alteração, em `grid_ibge.censo2010_info`.
+
+Três diferenças em relação a 2010 condicionam o uso dos dados. A primeira é que os *shapefiles* de 2022 trazem apenas `TOTAL` (população) e `TOTAL_DOM` (domicílios ocupados, particulares e coletivos), sem desagregação por sexo; por isso a tabela compacta de 2022 tem a estrutura `(gid, pop, dom_ocu, is_cache)`, sem a coluna `pop_fem_perc`. A segunda é que a malha das células originais mudou: as células de 1&nbsp;km que passaram a intersectar setores censitários urbanos foram subdivididas em células de 200&nbsp;m, e as de 200&nbsp;m que deixaram de ser urbanas foram mantidas. Em consequência, os identificadores de nível *L6* de 2010 e de 2022 não são comparáveis um a um; comparações entre censos devem ser feitas nos níveis *L0* a *L5*, cuja cobertura é idêntica. A terceira é que as geometrias de 2022 estão em SIRGAS&nbsp;2000 (EPSG:4674), e não em WGS84 (EPSG:4326), o que é tratado na carga.
+
+O IBGE excluiu da grade de 2022 os registros com geocodificação de baixa precisão (níveis 5 e 6, por mediana de face ou centroide de setor), cerca de 0,03% da população, razão pela qual o total da grade é ligeiramente inferior ao total do Censo.
+
+A ingestão completa a partir dos originais de 2022 resultou nas seguintes contagens, que coincidem com as das Notas metodológicas para as células originais (8.641.084 de 1&nbsp;km e 5.486.725 de 200&nbsp;m, total de 14.127.809):
+
+nível | lado | células 2010 | células 2022 | população 2022 | domicílios ocupados 2022
+------|------|-------------:|-------------:|---------------:|------------------------:
+0 | 500 km |        56 |        56 | 203.002.064 | 72.546.543
+1 | 100 km |     1.000 |     1.000 | 203.002.064 | 72.546.543
+2 |  50 km |     3.802 |     3.802 | 203.002.064 | 72.546.543
+3 |  10 km |    90.624 |    90.624 | 203.002.064 | 72.546.543
+4 |   5 km |   358.069 |   358.069 | 203.002.064 | 72.546.543
+5 |   1 km | 8.860.553 | 8.860.553 | 203.002.064 | 72.546.543
+6 | 200 m  | 4.610.350 | 5.486.725 | 180.011.669 | 64.941.148
+
+No nível *L5*, 8.641.084 células são originais e 219.469 são totalizações (`is_cache`) das células de 200&nbsp;m; o nível *L6* contém apenas células originais. A homologação (`src/step7_homolog2022.sql`) confirmou, em todos os quadrantes, que o centro deduzido do nome de cada célula coincide com o centroide da geometria original do IBGE, e que a conversão nome→*gid*→nome é exata, validando para 2022 a heurística de nomenclatura descrita acima.
+
+Para reproduzir a partir dos originais do IBGE, em base PostgreSQL separada (`ibge2022`, pois os nomes das tabelas `grade_idQQ` coincidem com os de 2010), basta executar `make all1_2022` na pasta `src`, ou cada um de seus *targets* em sequência; `make grid2022_toZip` gera o CSV zipado.
 
 ## DECISÕES DE PROJETO
 
@@ -257,8 +283,10 @@ Documentação para demais detalhes, ver [`/src/README.md`](src/README.md):
 ### DISTRIBUIÇÃO DA GRADE COMPACTA
 
 Na pasta `/data` temos:
-* [grid_ibge_censo2010_info.zip](data/grid_ibge_censo2010_info.zip): grade compacta CSV zipada.
-* [md5sum.txt](data/md5sum.txt) e [sha256sum.txt](data/sha256sum.txt): checksums dos dados-fonte originais IBGE, e da grade compacta.
+* [grid_ibge_censo2022_info.zip](data/grid_ibge_censo2022_info.zip): grade compacta CSV zipada, com dados do Censo 2022 (colunas `gid, pop, dom_ocu, is_cache`).
+* [md5sum_2022.txt](data/md5sum_2022.txt) e [sha256sum_2022.txt](data/sha256sum_2022.txt): checksums dos dados-fonte originais IBGE de 2022.
+* [grid_ibge_censo2010_info.zip](data/grid_ibge_censo2010_info.zip): grade compacta CSV zipada, com dados do Censo 2010.
+* [md5sum.txt](data/md5sum.txt) e [sha256sum.txt](data/sha256sum.txt): checksums dos dados-fonte originais IBGE de 2010, e da grade compacta.
 * [quadrantes.geojson](data/quadrantes.geojson): geometria do nível *L0* com  contornos dos níveis *L5* e *L6*.
 
 Resumo das **metas alcançadas pelo projeto**:
