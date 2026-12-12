@@ -21,7 +21,7 @@ Sumário:
 
 ATALHOS PARA A DISTRIBUIÇÃO DOS DADOS:
 
-* _Download_ da Grade Compacta com dados do **Censo 2022**: [**`grid_ibge_censo2022_info.zip`**](data/grid_ibge_censo2022_info.zip) (ver [CENSO 2022](#censo-2022))
+* _Download_ da Grade Compacta com dados do **Censo 2022**: [**`grid_ibge_censo2022_info.zip`**](data/grid_ibge_censo2022_info.zip), MD5 `bc37df4360914c15a3e20df7095263bd` (ver [CENSO 2022](#censo-2022))
 * _Download_ da Grade Compacta com dados do Censo 2010: [**`grid_ibge_censo2010_info.zip`**](http://git.osm.codes/BR_IBGE/raw/main/data/grid_ibge_censo2010_info.zip)
 * _Download_ da última versão estável deste repositório: ver [releases](http://git.osm.codes/BR_IBGE/releases).
 * GeoJSONs de amostra dos primeiros níveis:
@@ -283,7 +283,7 @@ Documentação para demais detalhes, ver [`/src/README.md`](src/README.md):
 ### DISTRIBUIÇÃO DA GRADE COMPACTA
 
 Na pasta `/data` temos:
-* [grid_ibge_censo2022_info.zip](data/grid_ibge_censo2022_info.zip): grade compacta CSV zipada, com dados do Censo 2022 (colunas `gid, pop, dom_ocu, is_cache`).
+* [grid_ibge_censo2022_info.zip](data/grid_ibge_censo2022_info.zip): grade compacta CSV zipada, com dados do Censo 2022 (colunas `gid, pop, dom_ocu, is_cache`); MD5 `bc37df4360914c15a3e20df7095263bd`, conferível com `md5sum data/grid_ibge_censo2022_info.zip`.
 * [md5sum_2022.txt](data/md5sum_2022.txt) e [sha256sum_2022.txt](data/sha256sum_2022.txt): checksums dos dados-fonte originais IBGE de 2022.
 * [grid_ibge_censo2010_info.zip](data/grid_ibge_censo2010_info.zip): grade compacta CSV zipada, com dados do Censo 2010.
 * [md5sum.txt](data/md5sum.txt) e [sha256sum.txt](data/sha256sum.txt): checksums dos dados-fonte originais IBGE de 2010, e da grade compacta.
