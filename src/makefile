@@ -96,6 +96,33 @@ grid_homolog: ../data/step7a_homolog.txt
 	@echo " ... Conferindo por diff se bate com a última versão postada:"
 	diff ../data/step7a_homolog.txt /tmp/br_ibge_step7a_homolog.txt
 
+## Censo 2022 (base separada, pois os nomes das tabelas grade_idQQ coincidem com os de 2010):
+
+pg_db2022=ibge2022
+
+all1_2022:
+	$(MAKE) sql_prepare pg_db=$(pg_db2022)
+	$(MAKE) grid2022_orig_get grid2022_alt1_fromOrig grid2022_homolog
+
+grid2022_orig_get:
+	sh step1_download_IBGE2022.sh
+	PGURI=$(pg_uri)/$(pg_db2022) sh step3_build_IBGE2022.sh
+
+grid2022_alt1_fromOrig:
+	psql $(pg_uri)/$(pg_db2022) < step4_prepareGridLibs.sql
+	psql $(pg_uri)/$(pg_db2022) < step5opt1_fromOriginal2022.sql
+
+grid2022_homolog:
+	psql $(pg_uri)/$(pg_db2022) < step7_homolog2022.sql
+
+grid2022_toZip:
+	@echo "-- creating CSV and ZIP of the 2022 compact grid:"
+	rm -f /tmp/grid_ibge_censo2022_info.csv /tmp/grid_ibge_censo2022_info.zip
+	psql $(pg_uri)/$(pg_db2022) -c "\copy (SELECT * FROM grid_ibge.censo2022_info ORDER BY gid&7, gid) TO '/tmp/grid_ibge_censo2022_info.csv' CSV HEADER"
+	zip -j /tmp/grid_ibge_censo2022_info.zip /tmp/grid_ibge_censo2022_info.csv
+	md5sum /tmp/grid_ibge_censo2022_info.zip
+	@echo "Saved zip at /tmp; copy to ../data and update datapackage.yaml hash"
+
 ## Concrete cleaner targets:
 
 grid_alt1_clean_sql:
