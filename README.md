@@ -126,7 +126,7 @@ A mesma heurística pode ser utilizada para a recuperação de dados a partir do
 
 ## CENSO 2022
 
-Em junho de 2025 o IBGE publicou a Grade Estatística atualizada com os dados do Censo Demográfico 2022, em [grade_estatistica/censo_2022](https://geoftp.ibge.gov.br/recortes_para_fins_estatisticos/grade_estatistica/censo_2022/), acompanhada das [Notas metodológicas 01/2025](https://biblioteca.ibge.gov.br/visualizacao/livros/liv102184.pdf). A distribuição original mantém os mesmos 56 quadrantes de 2010, em arquivos `grade_idQQ.zip`, e a mesma nomenclatura de células, de modo que a Grade Compacta de 2022 é produzida pelo mesmo método, na tabela `grid_ibge.censo2022_info`, distribuída em [`grid_ibge_censo2022_info.zip`](data/grid_ibge_censo2022_info.zip). A grade de 2010 permanece disponível, sem alteração, em `grid_ibge.censo2010_info`.
+Em junho de 2025 o IBGE publicou a Grade Estatística atualizada com os dados do Censo Demográfico 2022, em [grade_estatistica/censo_2022](https://geoftp.ibge.gov.br/recortes_para_fins_estatisticos/grade_estatistica/censo_2022/), acompanhada das [Notas metodológicas 01/2025](https://biblioteca.ibge.gov.br/visualizacao/livros/liv102184.pdf). A distribuição original mantém os mesmos 56 quadrantes de 2010, em arquivos `grade_idQQ.zip`, e a mesma nomenclatura de células, de modo que a Grade Compacta de 2022 é produzida pelo mesmo método, na tabela `grid_ibge22.censo2022_info`, distribuída em [`grid_ibge_censo2022_info.zip`](data/grid_ibge_censo2022_info.zip). A grade de 2010 permanece disponível, sem alteração, em `grid_ibge10.censo2010_info`.
 
 Três diferenças em relação a 2010 condicionam o uso dos dados. A primeira é que os *shapefiles* de 2022 trazem apenas `TOTAL` (população) e `TOTAL_DOM` (domicílios ocupados, particulares e coletivos), sem desagregação por sexo; por isso a tabela compacta de 2022 tem a estrutura `(gid, pop, dom_ocu, is_cache)`, sem a coluna `pop_fem_perc`. A segunda é que a malha das células originais mudou: as células de 1&nbsp;km que passaram a intersectar setores censitários urbanos foram subdivididas em células de 200&nbsp;m, e as de 200&nbsp;m que deixaram de ser urbanas foram mantidas. Em consequência, os identificadores de nível *L6* de 2010 e de 2022 não são comparáveis um a um; comparações entre censos devem ser feitas nos níveis *L0* a *L5*, cuja cobertura é idêntica. A terceira é que as geometrias de 2022 estão em SIRGAS&nbsp;2000 (EPSG:4674), e não em WGS84 (EPSG:4326), o que é tratado na carga.
 
@@ -146,7 +146,7 @@ nível | lado | células 2010 | células 2022 | população 2022 | domicílios o
 
 No nível *L5*, 8.641.084 células são originais e 219.469 são totalizações (`is_cache`) das células de 200&nbsp;m; o nível *L6* contém apenas células originais. A homologação (`src/step7_homolog2022.sql`) confirmou, em todos os quadrantes, que o centro deduzido do nome de cada célula coincide com o centroide da geometria original do IBGE, e que a conversão nome→*gid*→nome é exata, validando para 2022 a heurística de nomenclatura descrita acima.
 
-Para reproduzir a partir dos originais do IBGE, em base PostgreSQL separada (`ibge2022`, pois os nomes das tabelas `grade_idQQ` coincidem com os de 2010), basta executar `make all1_2022` na pasta `src`, ou cada um de seus *targets* em sequência; `make grid2022_toZip` gera o CSV zipado.
+Cada censo ocupa seu próprio *schema* SQL, `grid_ibge22` e `grid_ibge10`, e ambos podem coexistir na mesma base. Na pasta `src`, o `make` sem *target* instala o Censo 2022 a partir do zip; `make censo2010` instala o de 2010, e `make all` instala os dois, após confirmação. Para reproduzir a partir dos originais do IBGE, use `make censo2022_fromOrig`, que carrega os *shapefiles* no *schema* `orig_ibge22`; `make censo2022_toZip` gera o CSV zipado. Detalhes em [src/README](src/README.md#instalação).
 
 ## DECISÕES DE PROJETO
 
@@ -203,9 +203,9 @@ Na biblioteca são oferecidas funções geradoras da geometria da célula, **nã
 
 ```sql
 CREATE VIEW test_grade_level1 AS
-  SELECT gid, grid_ibge.draw_cell(gid) geom
-  FROM grid_ibge.censo2010_info
-  WHERE grid_ibge.gid_to_level(gid)=1;
+  SELECT gid, grid_ibge10.draw_cell(gid) geom
+  FROM grid_ibge10.censo2010_info
+  WHERE grid_ibge10.gid_to_level(gid)=1;
 ```
 
 Abaixo ilustradas as grades *L0* e *L1*  com respectivamente células de lado 500KM e 100KM, em seguida um zoom para destacar a VIEW da grade *L2* de 50KM.
@@ -236,7 +236,7 @@ Conforme necessidades, os _scripts_ SQL podem ser facilmente adaptados, desde qu
 
 * SRID da projeção Albers do IBGE: mude o valor 952019 para o valor desejado.
 
-* Uso do *SQL schema* `public` (sem *schema*) no lugar de : basta eliminar os comandos DROP SCHEMA e CREATE SCHEMA correspondentes, e alterar todas as ocorrências de `grid_ibge.` para `public.`.
+* Uso do *SQL schema* `public` (sem *schema*) no lugar de : basta eliminar os comandos DROP SCHEMA e CREATE SCHEMA correspondentes, e alterar todas as ocorrências do marcador `grid_ibgeXX.` (na biblioteca) e de `grid_ibge10.`/`grid_ibge22.` (nas partes específicas de cada censo) para `public.`.
 
 * Discarte do preparo: a operação de `DROP CASCADE` pode ser comentada caso esteja realizando testes, fazendo por partes, ou reusando o *schema* em outras partes do seu sistema.
 

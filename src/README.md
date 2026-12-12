@@ -30,11 +30,11 @@ CREATE TABLE grade_id04_teste1 AS
         c[1]||'-'||c[2] AS centro_xy,
         ST_SetSRID( ST_MakePoint(p[2],p[3]),952019) pt_ref,
         ST_SetSRID( ST_MakePoint(c[1],c[2]),952019) pt_center,
-        grid_ibge.draw_cell( c[1], c[2], CASE WHEN p[1]=6 THEN 100 ELSE 500 END) AS geom
+        grid_ibge10.draw_cell( c[1], c[2], CASE WHEN p[1]=6 THEN 100 ELSE 500 END) AS geom
  FROM (
-  SELECT nome_1km, grid_ibge.name_to_gid(id_unico) as gid,
-         grid_ibge.name_to_parts_normalized(id_unico) p,
-         grid_ibge.name_to_center(id_unico) c,
+  SELECT nome_1km, grid_ibge10.name_to_gid(id_unico) as gid,
+         grid_ibge10.name_to_parts_normalized(id_unico) p,
+         grid_ibge10.name_to_center(id_unico) c,
          geom2 as geom
   FROM (SELECT *, st_transform(geom,952019) as geom2  FROM grade_id04 ) t1
  ) t2
@@ -67,8 +67,8 @@ CREATE TABLE grade_id04_5km AS
         ST_SetSRID( ST_MakePoint(p[2],p[3]),952019) pt_geom,
         geom -- bordas da união dos componentes (células 5KM parciais)
  FROM (
-  SELECT grid_ibge.name_to_gid(nome_5km) as gid, n,
-         grid_ibge.name_to_parts_normalized(nome_5km) p,
+  SELECT grid_ibge10.name_to_gid(nome_5km) as gid, n,
+         grid_ibge10.name_to_parts_normalized(nome_5km) p,
          geom
   FROM (
     SELECT nome_5km, COUNT(*) n,
@@ -82,15 +82,15 @@ CREATE TABLE grade_id04_5km AS
 Desta evidência final do comportamento dos pontos de referência chegamos à função que coloca pontos de referência (oriundos de `id_unico`, `nome_1km`, `nome_5km`, etc.) no centro da célula:
 
 ```SQL
-CREATE FUNCTION grid_ibge.name_to_center(name text) RETURNS int[] AS $f$
+CREATE FUNCTION grid_ibge10.name_to_center(name text) RETURNS int[] AS $f$
   SELECT CASE
     WHEN L=6 THEN array[ x_ref+halfside, y_ref-halfside ]
     ELSE          array[ x_ref+halfside, y_ref+halfside ]
     END
   FROM (
     SELECT p[1] as L, p[2] as x_ref, p[3] as y_ref,
-           grid_ibge.level_to_size(p[1])/2::int as halfside
-    FROM ( SELECT grid_ibge.name_to_parts_normalized(name) p ) t1
+           grid_ibge10.level_to_size(p[1])/2::int as halfside
+    FROM ( SELECT grid_ibge10.name_to_parts_normalized(name) p ) t1
   ) t2
 $f$ LANGUAGE SQL IMMUTABLE;
 ```
@@ -99,7 +99,7 @@ $f$ LANGUAGE SQL IMMUTABLE;
 
 Os processos de *encode/decode* do geocódigo oficial da grade IBGE, ou seja, aquilo que o IBGE chama de *nome* da célula, requerem um certo controle para satisfazer as convenções adotadas pelo IBGE. Essas convenções &mdash; infelizmente não foram documentadas, foram obtidas intuitivamente e testadas sistematicamente  &mdash;  foram traduzidas em funções.
 
-As seguintes [funções da biblioteca `grid_ibge`](src/step4_prepareGridLibs.sql) garantem a **decodificação de nomes** em parâmetros da célula:
+As seguintes [funções da biblioteca `grid_ibgeXX`](step4_prepareGridLibs.sql) (instalada como `grid_ibge10` ou `grid_ibge22`) garantem a **decodificação de nomes** em parâmetros da célula:
 
 * `name_to_parts(name text)` explode o nome nas suas partes (`text[]`), a partir da sua expressão regular `(\d+(?:M|KM))E(\d+)N(\d+)`, nesta ordem: largura da célula, prefixo da coordenada _X_ (leste) e prefixo da coordenada _Y_ (norte). A largura é dada com respectiva unidade (M ou KM), enquanto os prefixos de coordenada são apenas os primeiros dígitos significativos (os demais são zeros).
 
@@ -142,7 +142,7 @@ Os arquivos contendo código-fonte da implementação passo-a-passo (*steps*) s�
 [`step1_download_IBGE.sh`](step1_download_IBGE.sh). Baixa os arquivos originais do IBGE por `wget`, gerado pela consulta:
 ```sql
 SELECT p||'.zip'
-FROM unnest(grid_ibge.quadrantes_text(
+FROM unnest(grid_ibge10.quadrantes_text(
    'wget -c http://geoftp.ibge.gov.br/recortes_para_fins_estatisticos/grade_estatistica/censo_2010/grade_id'
  )) t(p);
 ```
@@ -187,7 +187,7 @@ Foram criados conjuntos de 1 ou mais  [Testes de Regressão](https://pt.stackove
 O `assert_csv_samples.sh` é um guia didático, através de exemplos, para a manipulação dos dados brutos de `grid_ibge_censo2010_info.csv` em terminal Linux.
 
 ## BIBLIOTECA PRINCIPAL
-Principais funções em [`step4_prepareGridLibs.sql`](step4_prepareGridLibs.sql), para a manipulação da grade compacta e conversão entre as representações original e compacta, todas do SQL SCHEMA `grid_ibge`:
+Principais funções em [`step4_prepareGridLibs.sql`](step4_prepareGridLibs.sql), para a manipulação da grade compacta e conversão entre as representações original e compacta, todas do SQL SCHEMA do censo, `grid_ibge22` ou `grid_ibge10` (nos exemplos abaixo, `grid_ibge10`):
 
 <!-- new lib
 grep FUNCTION step4_prepareGridLibs.sql | sed --expression 's/or replace //i' | sed --expression 's/ RETURNS / → /' | sort
@@ -291,27 +291,32 @@ Endpoint | Descrição
 
 ## INSTALAÇÃO
 
-Use no terminal, a parir desta pasta, o comando `make` para listar as alternativas de instalação integral (*all1* ou *all2* descritas abaixo), que rodam todos os _targets_ necessários, exceto `clean`. O comando `make` sem target informa também o que fazem os demais targets, que podem ser executados em separado.
+Use no terminal, a partir desta pasta, o comando `make help` para listar os _targets_. Cada censo é instalado em seu próprio *schema* SQL, `grid_ibge22` (Censo 2022) e `grid_ibge10` (Censo 2010), de modo que os dois podem coexistir na mesma base (por *default* `ibge`), e a recarga de um não afeta o outro. A biblioteca genérica [`step4_prepareGridLibs.sql`](step4_prepareGridLibs.sql) e os testes [`step6_asserts.sql`](step6_asserts.sql) usam o marcador `grid_ibgeXX`, que o `makefile` substitui pelo *schema* do censo ao instalá-los; as partes específicas de cada censo estão em `step4b_censo2010.sql` e `step4b_censo2022.sql`, e a API comum, que responde com os dados de todos os censos carregados, em [`step8_api.sql`](step8_api.sql).
 
 Na pasta anterior, em [/src/README.md](../README.md), as versões e configurações necessárias são detalhadas.
 
 ### Instalando somente o zip
-Recomenda-se o mais simples, que é obter a **Grade Estatística IBGE Compacta** diretamente a partir do CSV zipado desta distribuição git. Basta executar, em terminal Linux:
+Recomenda-se o mais simples, que é obter a **Grade Estatística IBGE Compacta** diretamente a partir do CSV zipado desta distribuição git. O `make` sem _target_ instala o censo mais recente, 2022:
 
 ```sh
-make all2
+make              # o mesmo que make censo2022
+make censo2010    # Censo 2010, no schema grid_ibge10
+make all          # os dois censos, após confirmação (ou make all CONFIRM=s)
 ```
+
+Os _targets_ antigos `all2` e `all1` continuam disponíveis como sinônimos de `censo2010` e `censo2010_fromOrig`.
 
 ### Reproduzindo o processo completo
 
-Se o objetivo for reproduzir, auditorar ou atualizar a partir da **Grade Estatística IBGE Original**, demora um pouco mais e requer um pouco mais de espaço em disco, mas é igualmente simples. Basta executar no terminal Linux, nesta pasta, o comando:
+Se o objetivo for reproduzir, auditorar ou atualizar a partir da **Grade Estatística IBGE Original**, demora um pouco mais e requer um pouco mais de espaço em disco, mas é igualmente simples. Basta executar no terminal Linux, nesta pasta, um dos comandos:
 
 ```sh
-make all1
+make censo2022_fromOrig   # originais de 2022 no schema orig_ibge22
+make censo2010_fromOrig   # originais de 2010 em public.grade_idQQ
 ```
 
-Ou executar, na sequência, cada um dos _targets_ definidos nas dependências de *all1*.
-No final de `make grid_orig_get` (ou meio do `make all1`) todas as tabelas de quadrantes, `grade_id*`, terão sido criadas:
+Ou executar, na sequência, cada um dos _targets_ definidos em suas dependências. Os números a seguir referem-se ao Censo 2010; os de 2022 estão no [README principal](../README.md#censo-2022).
+No final de `make grid10_orig_get` todas as tabelas de quadrantes, `grade_id*`, terão sido criadas:
 ```
  grade_id04: 66031 itens inseridos
  grade_id13: 31126 itens inseridos
@@ -323,7 +328,7 @@ No final de `make grid_orig_get` (ou meio do `make all1`) todas as tabelas de qu
 (56 rows)
 ```
 
-Executando em seguida o `make grid_alt1_fromOrig` (final do `make all1`), as tabelas são lidas e as geometrias de célula são convertidas em coordenadas de centro (na função `grid_ibge.censo2010_info_load()`), para formar o identificador de célula com representação binária compacta (representado em *bigint*) na tabela `grid_ibge.censo2010_info`. O resultado será resumido pela comparação:
+Executando em seguida o `make grid10_fromOrig` (final do `make censo2010_fromOrig`), as tabelas são lidas e as geometrias de célula são convertidas em coordenadas de centro (na função `grid_ibge10.censo2010_info_load()`), para formar o identificador de célula com representação binária compacta (representado em *bigint*) na tabela `grid_ibge10.censo2010_info`. O resultado será resumido pela comparação:
 
 resource            | tables | tot_bytes  | tot_size | tot_lines | bytes_per_line
 --------------------|--------|------------|----------|-----------|-----------
@@ -341,17 +346,11 @@ nível | núm. células
 6 |         4610350
 
 <!-- old Grade compacta      |      1 |  693272576 | 661 MB   |  13286489 |         52 -->
-A tabela da nova grade pode ainda ser gravada como CSV,  
-
-```sql
-COPY grid_ibge.censo2010_info TO '/tmp/grid_ibge_censo2010_info.csv' CSV HEADER;
-```
-
-Se por acaso o IBGE gerar uma nova versão da grade original, o arquivo CSV deve então ser zipado com o comando `zip` Linux e gravado no presente repositório *git*, na pasta [/data/BR_IBGE](https://github.com/AddressForAll/grid-tests/tree/main/data/BR_IBGE).
+A tabela da nova grade pode ainda ser gravada como CSV zipado em `/tmp` com `make censo2010_toZip` ou `make censo2022_toZip`. Se o IBGE gerar uma nova versão da grade original, o zip deve ser copiado para a pasta [/data](../data) deste repositório e seu *hash* atualizado no [`datapackage.yaml`](../datapackage.yaml).
 
 ### Compatibilidade
 
-Use `make` na pasta `/src` para ver instruções e rodar _targets_ desejados.
+Use `make help` na pasta `/src` para ver instruções e rodar _targets_ desejados.
 O software foi testado com as seguintes versões e configurações:
 
 * PostgreSQL v12 ou v13, e PostGIS v3. Disponível em *localhost* como service. Rodar make com outra `pg_uri` se o usuário não for *postgres*
@@ -367,8 +366,8 @@ cd grid-tests/src/BR_new
 make
 ```
 
-O `make` sem target vai apenas listar as opções. Para rodar um target específico usar `make nomeTarget`.
-Para rodar com outra base ou outra URI de conexão com PostreSQL server, usar por exemplo <br/>`make db=outraBase pg_uri=outraConexao nomeTarget`.
+O `make` sem target instala o Censo 2022; `make help` lista as opções. Para rodar um target específico usar `make nomeTarget`.
+Para rodar com outra base ou outra URI de conexão com PostreSQL server, usar por exemplo <br/>`make pg_db=outraBase pg_uri=outraConexao nomeTarget`.
 
 ### Homologação
 
