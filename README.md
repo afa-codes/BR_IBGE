@@ -103,15 +103,15 @@ mas para células de 200 metros é o canto superior direito (vide [SRC/INTRODUÇ
 ```SQL
 SELECT * FROM (
   SELECT is_200m, id_unico_parts,
-       round( ST_x(ST_Transform(geom,952019)) + iif(is_200m,-100,-500) )::int x,
-       round( ST_y(ST_Transform(geom,952019)) + iif(is_200m,+100,-500) )::int y
+       round( ST_x(ST_Transform(geom,10857)) + iif(is_200m,-100,-500) )::int x,
+       round( ST_y(ST_Transform(geom,10857)) + iif(is_200m,+100,-500) )::int y
   FROM (
     SELECT substr(id_unico,1,4)='200M' AS is_200m,
       CASE
         WHEN id_unico=nome_1km THEN array[substr(id_unico,5,4), substr(id_unico,10)]
         ELSE  array[substr(id_unico,6,5), substr(id_unico,12)]
         END id_unico_parts,
-      ST_centroid(st_transform(geom,952019)) as geom
+      ST_centroid(st_transform(geom,10857)) as geom
     FROM grade_id45
   ) t1
 ) t2 -- WHERE homologando a heuristica da nomenclatura das células:
@@ -234,7 +234,7 @@ Por exemplo o ponto XY=(4580490.89,8849499.5) pode primeiramente ser arredondado
 
 Conforme necessidades, os _scripts_ SQL podem ser facilmente adaptados, desde que refatorando nos diversos scripts. As adaptações mais comuns são:
 
-* SRID da projeção Albers do IBGE: mude o valor 952019 para o valor desejado.
+* SRID da projeção Albers do IBGE: o projeto usa o EPSG:10857 (SIRGAS 2000 / Brazil Albers), registrado em 2025 com os mesmos parâmetros da convenção anterior 952019, que segue cadastrada em `pubLib05` apenas por compatibilidade. Para outro SRID, mude o valor 10857.
 
 * Uso do *SQL schema* `public` (sem *schema*) no lugar de : basta eliminar os comandos DROP SCHEMA e CREATE SCHEMA correspondentes, e alterar todas as ocorrências do marcador `grid_ibgeXX.` (na biblioteca) e de `grid_ibge10.`/`grid_ibge22.` (nas partes específicas de cada censo) para `public.`.
 

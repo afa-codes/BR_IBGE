@@ -137,14 +137,14 @@ FROM (
 SELECT BOOL_AND( round(st_area(st_intersection(albers_geom,new_geom)))=round(ST_area(geom,true))  ) as interecs_areas1,
        BOOL_AND(st_contains(geom,pt_geom)) contains_pt_geom1
 FROM (
-  SELECT c.gid, s.geom, s.pt_geom, grid_ibge10.draw_cell(c.gid) as new_geom, ST_Transform(s.geom,952019) as albers_geom
+  SELECT c.gid, s.geom, s.pt_geom, grid_ibge10.draw_cell(c.gid) as new_geom, ST_Transform(s.geom,10857) as albers_geom
   FROM grid_ibge10.mvw_homolog_sample_pt s INNER JOIN grid_ibge10.censo2010_info c
     ON c.gid = grid_ibge10.name_to_gid(s.id_unico)
 ) t1;
 
 SELECT BOOL_AND( round(st_area(st_intersection(albers_geom,new_geom)))=round(ST_area(geom,true))  ) as interecs_areas2
 FROM (
-  SELECT *, ST_Transform(geom,952019) as albers_geom,
+  SELECT *, ST_Transform(geom,10857) as albers_geom,
         grid_ibge10.draw_cell( grid_ibge10.name_to_gid(id_unico) ) as new_geom
   FROM grade_all_ids_sample
 ) t;
@@ -157,9 +157,9 @@ FROM (
   SELECT ST_Contains(new_geom,pt_geom) AS contains_pt_geom,
          ST_Contains(new_geom,ptcenter) AS contains_center_geom, count(*) n
   FROM (
-    SELECT id_unico, g.geom as pt_geom, ST_Transform( st_centroid(t.geom), 952019) as ptCenter,
+    SELECT id_unico, g.geom as pt_geom, ST_Transform( st_centroid(t.geom), 10857) as ptCenter,
            grid_ibge10.draw_cell( grid_ibge10.name_to_gid(id_unico) ) as new_geom
-    FROM grade_all_ids_sample t, LATERAL ST_DumpPoints( ST_Transform( st_simplify(t.geom,0.00001),952019) ) g
+    FROM grade_all_ids_sample t, LATERAL ST_DumpPoints( ST_Transform( st_simplify(t.geom,0.00001),10857) ) g
   ) t1 GROUP BY 1, 2 ORDER BY 1,2  -- com ou sem ST_simplify o efeito é o mesmo.
 ) t2;
 

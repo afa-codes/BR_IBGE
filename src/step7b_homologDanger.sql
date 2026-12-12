@@ -108,7 +108,7 @@ CREATE FUNCTION grid_ibge10.bfsearch_xyL_bylatlon(
   lat real, lon real, p_level int
 ) RETURNS int[] AS $f$
   SELECT grid_ibge10.bfsearch_xyL(ST_X(geom)::int, ST_Y(geom)::int, p_level::smallint)
-  FROM (SELECT ST_Transform( ST_SetSRID( ST_MakePoint(lon,lat),4326), 952019 )) t(geom);
+  FROM (SELECT ST_Transform( ST_SetSRID( ST_MakePoint(lon,lat),4326), 10857 )) t(geom);
 $f$ LANGUAGE SQL IMMUTABLE;
 -- select grid_ibge10.bfsearch_xyL_bylatlon(-23.550278::real,-46.633889::real,6::smallint);
 
@@ -135,7 +135,7 @@ CREATE FUNCTION grid_ibge10.bfsearch_cell_bylatlon(
   lat real, lon real, p_level int
 ) RETURNS bigint AS $f$
   SELECT grid_ibge10.bfsearch_cell(ST_X(geom)::real, ST_Y(geom)::real, p_level::smallint)
-  FROM (SELECT ST_Transform( ST_SetSRID( ST_MakePoint(lon,lat),4326), 952019 )) t(geom);
+  FROM (SELECT ST_Transform( ST_SetSRID( ST_MakePoint(lon,lat),4326), 10857 )) t(geom);
 $f$ LANGUAGE SQL IMMUTABLE;
 -- select grid_ibge10.bfsearch_cell_bylatlon(-23.550278::real,-46.633889::real,6::smallint);
 

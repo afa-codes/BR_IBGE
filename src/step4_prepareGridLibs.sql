@@ -307,7 +307,7 @@ $wrap$ LANGUAGE SQL IMMUTABLE;
 -- -- --
 CREATE FUNCTION grid_ibgeXX.ptgeomAny_to_gid( geom geometry(Point,4326),  L int ) RETURNS bigint AS $f$
   SELECT grid_ibgeXX.xyLany_to_gid(ST_X(geom)::int, ST_Y(geom)::int, L)
-  FROM ( SELECT ST_Transform(geom,952019) ) t(geom)
+  FROM ( SELECT ST_Transform(geom,10857) ) t(geom)
 $f$ LANGUAGE SQL IMMUTABLE;
 
 CREATE FUNCTION grid_ibgeXX.latlonAny_to_gid(lat real, lon real, L int) RETURNS bigint AS $wrap$
@@ -335,70 +335,68 @@ $f$ LANGUAGE SQL IMMUTABLE;
 
 
 --=========
---DROP  FUNCTION grid_ibgeXX.draw_cell(int,int,int,boolean,int);
-CREATE FUNCTION grid_ibgeXX.draw_cell(  -- ok funciona.
+-- Desenho de células. As coordenadas da grade estão sempre em SIRGAS 2000 / Brazil Albers (EPSG:10857);
+-- p_srid_out é o SRID da geometria devolvida: 10857 (default, quadrado exato em metros),
+-- 4326 (lat/long WGS84, para GeoJSON e mapas web) ou 4674 (lat/long SIRGAS 2000), entre outros.
+
+CREATE FUNCTION grid_ibgeXX.draw_cell(
   cx int,  -- Center X
   cy int,  -- Center Y
   r int,   -- halfside ou raio do circulo inscrito
-  p_translate boolean DEFAULT false, -- true para converter em LatLong (WGS84 sem projeção)
-  p_srid int DEFAULT 952019          -- SRID da grade (default IBGE)
+  p_srid_out int DEFAULT 10857  -- SRID da geometria devolvida
 ) RETURNS geometry AS $f$
-SELECT CASE WHEN p_translate THEN ST_Transform(geom,4326) ELSE geom END
+SELECT CASE WHEN p_srid_out=10857 THEN geom ELSE ST_Transform(geom,p_srid_out) END
 FROM (
   SELECT ST_GeomFromText( format(
     'POLYGON((%s %s,%s %s,%s %s,%s %s,%s %s))',
     cx-r,cy-r, cx-r,cy+r, cx+r,cy+r, cx+r,cy-r, cx-r,cy-r
-  ), p_srid) AS geom
+  ), 10857) AS geom
 ) t
 $f$ LANGUAGE SQL IMMUTABLE;
-COMMENT ON FUNCTION grid_ibgeXX.draw_cell(int,int,int,boolean,int)
-  IS 'Draws a square-cell centered on the requested point, with requested radius (half side) and optional translation and SRID.'
+COMMENT ON FUNCTION grid_ibgeXX.draw_cell(int,int,int,int)
+  IS 'Draws a square-cell centered on the requested point (EPSG:10857 coordinates), with requested radius (half side), returned in SRID p_srid_out.'
 ;
 
 CREATE FUNCTION grid_ibgeXX.draw_cell( -- by name
   cell_name text,
-  p_translate boolean DEFAULT false, -- true para converter em LatLong (WGS84 sem projeção)
-  p_srid int DEFAULT 952019          -- SRID da grade (default IBGE)
+  p_srid_out int DEFAULT 10857  -- SRID da geometria devolvida
 ) RETURNS geometry AS $f$
-  SELECT grid_ibgeXX.draw_cell( xyL[1], xyL[2], round(grid_ibgeXX.level_to_size(xyL[3])::real/2.0)::int, $2, $3 )
+  SELECT grid_ibgeXX.draw_cell( xyL[1], xyL[2], round(grid_ibgeXX.level_to_size(xyL[3])::real/2.0)::int, p_srid_out )
   FROM (SELECT grid_ibgeXX.name_to_xyLcenter(cell_name) xyL ) t
 $f$ LANGUAGE SQL IMMUTABLE;
+COMMENT ON FUNCTION grid_ibgeXX.draw_cell(text,int)
+  IS 'Wrap to draw_cell(int,int,*) using the IBGE cell name.'
+;
 
 CREATE FUNCTION grid_ibgeXX.draw_cell( -- by GID.
-  -- REVISAR!  Pode ser todo baseado em xyLref!
-  gid bigint, -- nível e referência XY da célula, codificados no geometricID
-  p_translate boolean DEFAULT false, -- true para converter em LatLong (WGS84 sem projeção)
-  p_srid int DEFAULT 952019          -- SRID da grade (default IBGE)
-) RETURNS geometry AS $wrap$
-  SELECT grid_ibgeXX.draw_cell( xyL[1], xyL[2], round(grid_ibgeXX.level_to_size(xyL[3])::real/2.0)::int, $2, $3 )
+  gid bigint,  -- nível e referência XY da célula, codificados no geometricID
+  p_srid_out int DEFAULT 10857  -- SRID da geometria devolvida
+) RETURNS geometry AS $f$
+  SELECT grid_ibgeXX.draw_cell( xyL[1], xyL[2], round(grid_ibgeXX.level_to_size(xyL[3])::real/2.0)::int, p_srid_out )
   FROM (SELECT grid_ibgeXX.gid_to_xyLcenter(gid) xyL ) t
-$wrap$ LANGUAGE SQL IMMUTABLE;
-COMMENT ON FUNCTION grid_ibgeXX.draw_cell(bigint,boolean,int)
+$f$ LANGUAGE SQL IMMUTABLE;
+COMMENT ON FUNCTION grid_ibgeXX.draw_cell(bigint,int)
   IS 'Wrap to draw_cell(int,int,*) using gid (embedding XY key) instead coordinates.'
 ;
 
-----==================
---  LIXOS? usar sempre ref. .. E ponto pode ser obtido de xyL diretamente.
 CREATE FUNCTION grid_ibgeXX.draw_cell_center( -- by name
   cell_name text,
-  p_translate boolean DEFAULT false, -- true para converter em LatLong (WGS84 sem projeção)
-  p_srid int DEFAULT 952019          -- SRID da grade (default IBGE)
+  p_srid_out int DEFAULT 10857  -- SRID da geometria devolvida
 ) RETURNS geometry AS $f$
-  SELECT CASE WHEN p_translate THEN ST_Transform(geom,4326) ELSE geom END
+  SELECT CASE WHEN p_srid_out=10857 THEN geom ELSE ST_Transform(geom,p_srid_out) END
   FROM (
-    SELECT ST_SetSRID( ST_MakePoint(xyL[1],xyL[2]),p_srid) geom
+    SELECT ST_SetSRID( ST_MakePoint(xyL[1],xyL[2]),10857) geom
     FROM (SELECT grid_ibgeXX.name_to_xyLcenter(cell_name) xyL ) t1
   ) t2
 $f$ LANGUAGE SQL IMMUTABLE;
 
 CREATE FUNCTION grid_ibgeXX.draw_cell_center( -- by GID
   gid bigint,
-  p_translate boolean DEFAULT false, -- true para converter em LatLong (WGS84 sem projeção)
-  p_srid int DEFAULT 952019          -- SRID da grade (default IBGE)
+  p_srid_out int DEFAULT 10857  -- SRID da geometria devolvida
 ) RETURNS geometry AS $f$
-  SELECT CASE WHEN p_translate THEN ST_Transform(geom,4326) ELSE geom END
+  SELECT CASE WHEN p_srid_out=10857 THEN geom ELSE ST_Transform(geom,p_srid_out) END
   FROM (
-    SELECT ST_SetSRID( ST_MakePoint(xyL[1],xyL[2]),p_srid) geom
+    SELECT ST_SetSRID( ST_MakePoint(xyL[1],xyL[2]),10857) geom
     FROM (SELECT grid_ibgeXX.gid_to_xyLcenter(gid) xyL ) t1
   ) t2
 $f$ LANGUAGE SQL IMMUTABLE;
