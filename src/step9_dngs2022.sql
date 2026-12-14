@@ -255,3 +255,76 @@ COMMENT ON FUNCTION grid_ibge22.dngs_nulls
 --   UNION ALL
 --   SELECT pop, dom_ocu FROM grid_ibge22.dngs_from_ibge(6, 256, 256, 24)
 -- ) t;
+
+-------------------------------------------------------------------------------
+-- 6. Testes
+--
+-- 6.1. Testes das funções de probabilidade (rápidos, rodam a cada instalação).
+
+DO $tests$
+DECLARE
+  s float8;
+BEGIN
+  RAISE NOTICE '6.1. Testando ncdf, gint e overlap1d...';
+  ASSERT abs(grid_ibge22.ncdf(0) - 0.5) < 1e-9,                 '6.1.1. ncdf(0) = 0,5';
+  ASSERT abs(grid_ibge22.ncdf(1.959964) - 0.975) < 1e-6,        '6.1.2. ncdf(1,96) = 0,975';
+  ASSERT grid_ibge22.ncdf(9) = 1 AND grid_ibge22.ncdf(-9) = 0,  '6.1.3. caudas da ncdf';
+  ASSERT grid_ibge22.overlap1d(0,200,100,356,0) = 0.5,          '6.1.4. σ=0: metade da célula na zona';
+  ASSERT grid_ibge22.overlap1d(0,200,-56,100,0) = 0.5,          '6.1.5. σ=0: a outra metade';
+  ASSERT grid_ibge22.overlap1d(0,200,300,556,0) = 0,            '6.1.6. σ=0: zona sem interseção';
+  ASSERT grid_ibge22.overlap1d(0,1000,0,1000,0) = 1,            '6.1.7. σ=0: zona igual à célula';
+  FOR s IN SELECT unnest(array[0, 5, 10, 50]) LOOP
+    ASSERT abs( (SELECT sum(grid_ibge22.overlap1d(0,200,k*256.0,(k+1)*256.0,s)) FROM generate_series(-5,5) k) - 1 ) < 1e-9,
+           format('6.1.8. conservação: soma das frações num eixo = 1 (σ=%s)', s);
+  END LOOP;
+  ASSERT abs(1 - grid_ibge22.overlap1d(0,200,0,200,5)^2 - 0.0399) < 0.001,
+         '6.1.9. σ=5 m: cerca de 4% de troca com vizinhas numa célula de 200 m';
+END;
+$tests$ LANGUAGE plpgsql;
+
+-- 6.2. Verificação de partição (lenta: varre todas as células IBGE de 1 km; rodar com make dngs2022_check).
+-- No nível p_level_max, a área das zonas NULL somada à das zonas cobertas pela grade IBGE
+-- deve ser exatamente a área total das células de cobertura, sem zona NULL sobre zona coberta.
+
+CREATE OR REPLACE FUNCTION grid_ibge22.dngs_check_partition(p_level_max int DEFAULT 12)
+RETURNS text AS $f$
+DECLARE
+  dx int := (2^(20 - p_level_max/2))::int;
+  dy int := (2^(20 - (p_level_max+1)/2))::int;
+  a_null float8;
+  a_cov float8;
+  a_total float8;
+  n_conflito bigint;
+BEGIN
+  DROP TABLE IF EXISTS _dngs_chk_cov;
+  CREATE TEMP TABLE _dngs_chk_cov AS
+  SELECT DISTINCT k.cover_id, zi AS i, zj AS j
+  FROM (SELECT (gid/1000000000)::int AS x0, ((gid/10) % 100000000)::int AS y0
+        FROM grid_ibge22.censo2022_info WHERE gid % 10 = 5) s
+  JOIN grid_ibge22.dngs_cover k
+    ON s.x0 + 1000 > k.x0 AND s.x0 < k.x0 + k.sx AND s.y0 + 1000 > k.y0 AND s.y0 < k.y0 + k.sy,
+  LATERAL generate_series(greatest(0, floor((s.x0 - k.x0)/dx::float8)::int),
+                          least(k.sx/dx - 1, ceil((s.x0 + 1000 - k.x0)/dx::float8)::int - 1)) zi,
+  LATERAL generate_series(greatest(0, floor((s.y0 - k.y0)/dy::float8)::int),
+                          least(k.sy/dy - 1, ceil((s.y0 + 1000 - k.y0)/dy::float8)::int - 1)) zj;
+
+  DROP TABLE IF EXISTS _dngs_chk_null;
+  CREATE TEMP TABLE _dngs_chk_null AS SELECT * FROM grid_ibge22.dngs_nulls(p_level_max, 0);
+
+  SELECT sum(2^(40 - level)) INTO a_null FROM _dngs_chk_null;
+  SELECT count(*)::float8 * dx * dy INTO a_cov FROM _dngs_chk_cov;
+  SELECT sum(sx::float8 * sy) INTO a_total FROM grid_ibge22.dngs_cover;
+  SELECT count(*) INTO n_conflito
+  FROM _dngs_chk_null n JOIN _dngs_chk_cov c
+    ON c.cover_id = n.cover_id AND n.level = p_level_max AND c.i = n.i AND c.j = n.j;
+
+  DROP TABLE IF EXISTS _dngs_chk_cov;
+  DROP TABLE IF EXISTS _dngs_chk_null;
+  IF coalesce(a_null,0) + a_cov <> a_total OR n_conflito > 0 THEN
+    RAISE EXCEPTION 'Partição DNGS inválida no nível %: NULL % + cobertas % <> total % m², conflitos %',
+      p_level_max, a_null, a_cov, a_total, n_conflito;
+  END IF;
+  RETURN format('Partição DNGS ok no nível %s: %s m² sem dados + %s m² cobertos = %s m²',
+                p_level_max, a_null, a_cov, a_total);
+END;
+$f$ LANGUAGE plpgsql;
