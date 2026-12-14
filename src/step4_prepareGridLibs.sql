@@ -22,7 +22,7 @@ CREATE SCHEMA IF NOT EXISTS grid_ibgeXX;
 CREATE FUNCTION grid_ibgeXX.level_to_size(level int)  RETURNS int AS $f$
   SELECT (array[500000, 100000, 50000, 10000, 5000, 1000, 200])[level+1]
   -- colnames array['nome_5km','nome_10km','nome_50km','nome_100km','nome_500km'];
-$f$ LANGUAGE SQL IMMUTABLE;
+$f$ LANGUAGE SQL IMMUTABLE PARALLEL SAFE;
 COMMENT ON FUNCTION grid_ibgeXX.level_to_size(int)
   IS 'Converts level number convention (IBGEs grid hierarchical level) into size of the cell side, in meters.'
 ;
@@ -63,11 +63,15 @@ COMMENT ON FUNCTION grid_ibgeXX.name_to_gid
   IS 'Converts IBGE original cell-name string into Bigint gid.'
 ;
 
+-- Formato do gid: número decimal com campos posicionais, gid = X·10⁹ + Y·10 + L, onde X (7 dígitos)
+-- e Y (7 ou 8 dígitos) são as coordenadas do ponto de referência da célula, em metros EPSG:10857,
+-- e L (último dígito) é o nível. Funções em expressão única, sem FROM, para que o PostgreSQL
+-- possa expandi-las em linha (inlining) nas consultas que as usam.
+
 CREATE FUNCTION grid_ibgeXX.gid_to_xyLref(gid bigint) RETURNS int[] AS $f$
-  -- X,Y,Level. curiosidade: seria mais rápido em X calcular gid/100000000000::bigint ?
-  SELECT array[ substr(p,1,7)::int, substr(p,8,8)::int, (gid & 7::bigint)::int ]
-  FROM ( SELECT gid::text p ) t
-$f$ LANGUAGE SQL IMMUTABLE;
+  -- X, Y, Level
+  SELECT array[ (gid/1000000000)::int, ((gid/10) % 100000000)::int, (gid % 10)::int ]
+$f$ LANGUAGE SQL IMMUTABLE PARALLEL SAFE;
 COMMENT ON FUNCTION grid_ibgeXX.gid_to_xyLref
   IS 'Converts Bigint gid into reference-point XY Albers, and Level of the cell.'
 ;
@@ -87,16 +91,14 @@ COMMENT ON FUNCTION grid_ibgeXX.gid_to_name(bigint)
 ;
 
 CREATE FUNCTION grid_ibgeXX.gid_to_xyLcenter(gid bigint) RETURNS int[] AS $f$
-  SELECT CASE
-    WHEN L=6 THEN array[ x_ref+halfside, y_ref-halfside, L ]
-    ELSE          array[ x_ref+halfside, y_ref+halfside, L ]
-    END
-  FROM (
-    SELECT p[1] as x_ref, p[2] as y_ref, p[3] as L,
-           grid_ibgeXX.level_to_size(p[3])/2::int as halfside
-    FROM ( SELECT grid_ibgeXX.gid_to_xyLref(gid) p ) t1
-  ) t2
-$f$ LANGUAGE SQL IMMUTABLE;
+  -- centro = referência + meio-lado em X; em Y, + meio-lado (1KM e maiores, referência no canto inferior)
+  -- ou - meio-lado (200M, referência no canto superior)
+  SELECT array[
+    (gid/1000000000)::int + grid_ibgeXX.level_to_size((gid % 10)::int)/2,
+    ((gid/10) % 100000000)::int
+      + CASE WHEN gid % 10 = 6 THEN -1 ELSE 1 END * (grid_ibgeXX.level_to_size((gid % 10)::int)/2),
+    (gid % 10)::int ]
+$f$ LANGUAGE SQL IMMUTABLE PARALLEL SAFE;
 COMMENT ON FUNCTION grid_ibgeXX.gid_to_xyLcenter
   IS 'Converts Bigint gid into center-XY Albers, and Level of the cell.'
 ;
@@ -112,13 +114,8 @@ CREATE FUNCTION grid_ibgeXX.xylcenter_to_xyLref(x int, y int, nivel int) RETURNS
 $f$ LANGUAGE SQL IMMUTABLE;
 
 CREATE FUNCTION grid_ibgeXX.xyLref_to_gid(x int, y int, nivel int) RETURNS bigint AS $f$
-  SELECT (
-    rpad(tx, 7, '0') -- X
-    || CASE WHEN substr(ty,1,1)='1' THEN rpad(ty,8,'0') ELSE '0'||rpad(ty,7,'0') END -- Y
-    || L -- level
-  )::bigint
-  FROM ( SELECT x::text, y::text, nivel::text ) t(tx,ty,L)
-$f$ LANGUAGE SQL IMMUTABLE;
+  SELECT x::bigint*1000000000 + y::bigint*10 + nivel
+$f$ LANGUAGE SQL IMMUTABLE PARALLEL SAFE;
 CREATE FUNCTION grid_ibgeXX.xyLref_to_gid(xyL int[]) RETURNS bigint AS $wrap$
   SELECT grid_ibgeXX.xyLref_to_gid(xyL[1],xyL[2],xyL[3])
 $wrap$ LANGUAGE SQL IMMUTABLE;

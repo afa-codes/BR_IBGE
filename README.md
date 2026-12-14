@@ -1,4 +1,4 @@
-&nbsp; Atenção: git LFS. Para recuperar zip ou gz, [instlar git LFS](https://git-lfs.com/) antes de fazer o clone desse git.
+&nbsp; Atenção: git LFS. Para recuperar zip ou gz, [instalar git LFS](https://git-lfs.com/) antes de fazer o clone desse git.
 
 # Grade Estatística IBGE em Representação Compacta
 
@@ -6,10 +6,12 @@
 
 Sumário:
 
+* [COMO USAR: GIT E MAKE](#como-usar-git-e-make)
 * [CONVENÇÕES DO IBGE](#convenções-do-ibge)
     * [Estrutura das tabelas](#estrutura-das-tabelas)
     * [Nomenclatura das células](#nomenclatura-das-células)
 * [CENSO 2022](#censo-2022)
+* [CONVERSÃO PARA A GRADE DNGS (DGGS-4N)](#conversão-para-a-grade-dngs-dggs-4n)
 * [DECISÕES DE PROJETO](#decisões-de-projeto)    
 * [ALGORITMOS IMPLANTADOS](#algoritmos-implantados)
     * [Resolução dos identificadores de célula](#resolução-dos-identificadores-de-célula)
@@ -18,6 +20,31 @@ Sumário:
 * [API](#api)
 * [INSTALAÇÃO, COMPATIBILIDADE, BIBLIOTECA, ETC](#instalação-compatibilidade-biblioteca-etc)
 * [DISTRIBUIÇÃO DA GRADE COMPACTA](#distribuição-da-grade-compacta)
+
+## COMO USAR: GIT E MAKE
+
+Todas as tarefas do projeto são executadas pelo `make`, na pasta `src`, sobre uma base PostgreSQL com PostGIS. São pré-requisitos o `git` com o [git LFS](https://git-lfs.com/) (os arquivos zip e gz são distribuídos por LFS), PostgreSQL com PostGIS 3, `psql`, `make` e `unzip`; para reconstruir a grade a partir dos originais do IBGE são necessários também `wget` e `shp2pgsql`.
+
+```sh
+git lfs install
+git clone https://github.com/afa-codes/BR_IBGE
+cd BR_IBGE/src
+make            # carrega a Grade Compacta do Censo 2022 (o mesmo que: make censo2022)
+```
+
+Tarefa | Comando (na pasta `src`)
+-------|-------------------------
+Carregar o Censo 2022 a partir do zip (padrão), no *schema* `grid_ibge22` | `make` ou `make censo2022`
+Carregar o Censo 2010 a partir do zip, no *schema* `grid_ibge10` | `make censo2010`
+Carregar os dois censos na mesma base (pede confirmação) | `make all` &nbsp; ou &nbsp; `make all CONFIRM=s`
+Reconstruir a partir dos *shapefiles* originais do IBGE, com homologação | `make censo2022_fromOrig` &nbsp; ou &nbsp; `make censo2010_fromOrig`
+Gravar a Grade Compacta como CSV zipado em `/tmp` | `make censo2022_toZip` &nbsp; ou &nbsp; `make censo2010_toZip`
+(Re)instalar as funções de conversão para a grade DNGS | `make dngs2022` (já incluído em `make censo2022`)
+Reinstalar só a API (`api.resolver_geo_uri`) | `make api`
+Validar o `datapackage.yaml` (requer *frictionless*) | `make validate`
+Listar todos os alvos | `make help`
+
+Por *default* a base é `ibge` em `postgres://postgres@localhost`; para outra base ou conexão, por exemplo: `make pg_db=outraBase pg_uri=postgres://usuario@servidor censo2022`. Cada censo ocupa seu próprio *schema*, de modo que os dois podem coexistir na mesma base e a recarga de um não afeta o outro. Detalhes da instalação e dos *scripts* em [src/README](src/README.md#instalação).
 
 ATALHOS PARA A DISTRIBUIÇÃO DOS DADOS:
 
@@ -148,13 +175,39 @@ No nível *L5*, 8.641.084 células são originais e 219.469 são totalizações 
 
 Cada censo ocupa seu próprio *schema* SQL, `grid_ibge22` e `grid_ibge10`, e ambos podem coexistir na mesma base. Na pasta `src`, o `make` sem *target* instala o Censo 2022 a partir do zip; `make censo2010` instala o de 2010, e `make all` instala os dois, após confirmação. Para reproduzir a partir dos originais do IBGE, use `make censo2022_fromOrig`, que carrega os *shapefiles* no *schema* `orig_ibge22`; `make censo2022_toZip` gera o CSV zipado. Detalhes em [src/README](src/README.md#instalação).
 
+## CONVERSÃO PARA A GRADE DNGS (DGGS-4N)
+
+O *script* [`src/step9_dngs2022.sql`](src/step9_dngs2022.sql) transfere a população (`pop`) e os domicílios ocupados (`dom_ocu`) do Censo 2022 para a grade nacional discreta do Brasil definida segundo a proposta [DGGS-4N](https://github.com/AddressForAll/DGGS-4N) (família DNGS), cujas zonas são quadradas ou retangulares 1:2, com lados em potências de 2 metros, alinhadas aos eixos da mesma projeção EPSG:10857. Ele é instalado no *schema* `grid_ibge22` por `make dngs2022` (incluído em `make censo2022`) e oferece:
+
+* a tabela `grid_ibge22.dngs_cover`, com as 18 células de cobertura do Brasil (as 15 células de nível 0 e as três filhas da célula fantasma "0"), cada uma com canto inferior esquerdo `(x0, y0)` e dimensões `(sx, sy)` em metros;
+* a função `grid_ibge22.dngs_from_ibge(p_ibge_level, p_dx, p_dy, p_level, p_sigma)`, que converte as células IBGE de um nível (5 = 1 km, 6 = 200 m) em zonas de `p_dx × p_dy` metros do nível `p_level`, por ponderação de área exata (as interseções entre células e zonas são retângulos, calculados em aritmética pura), e devolve `(cover_id, i, j, level, pop, dom_ocu, pop_dp, dom_ocu_dp)`;
+* a função `grid_ibge22.dngs_nulls(p_level_max, p_margin)`, que devolve as zonas sem interseção com a grade do IBGE (oceano, países vizinhos), no nível mais grosseiro possível.
+
+As zonas são identificadas por `(cover_id, i, j, level)`, com `(i, j)` contados a partir do canto da célula de cobertura; a conversão para o identificador de zona fica com o *encode* do *framework* DGGS-4N. A convenção de valores é: zona com zero habitantes e zero domicílios **não tem linha** (o zero é presumido); zona sem dados do IBGE tem linha com valores **NULL**. O resultado é multirresolução: as células IBGE de 1 km vão para o nível 20 (1024 m) e as de 200 m para o nível 24 (256 m); o total de uma zona de nível 20 é a sua própria contribuição somada à de suas descendentes de nível 24.
+
+Os desvios-padrão `pop_dp` e `dom_ocu_dp` resultam de um modelo em que cada domicílio está em posição uniforme desconhecida dentro da sua célula IBGE, com erro de localização gaussiano de desvio `p_sigma` metros por eixo; a variância de cada zona é a soma de *n·f·(1−f)*, sendo *f* a probabilidade de o domicílio estar na zona. Com `p_sigma = 0` só a ponderação é considerada, e com `p_sigma` nulo os desvios não são calculados. Os desvios de uma zona-pai devem ser recalculados no nível dela, e não somados a partir das filhas. Uso típico:
+
+```sql
+CREATE TABLE minha_tabela AS
+  SELECT meu_encode(cover_id, i, j, level) AS zone_id, pop, dom_ocu, pop_dp, dom_ocu_dp
+  FROM grid_ibge22.dngs_from_ibge(5, 1024, 1024, 20, 10.0)   -- 1 km -> nível 20
+UNION ALL
+  SELECT meu_encode(cover_id, i, j, level), pop, dom_ocu, pop_dp, dom_ocu_dp
+  FROM grid_ibge22.dngs_from_ibge(6, 256, 256, 24, 10.0)     -- 200 m -> nível 24
+UNION ALL
+  SELECT meu_encode(cover_id, i, j, level), pop, dom_ocu, pop_dp, dom_ocu_dp
+  FROM grid_ibge22.dngs_nulls(20, 40.0);                     -- sem dados; margem = 4σ
+```
+
+A soma de `pop` das duas primeiras partes deve ser 203.002.064 habitantes; a diferença, se houver, é a população fora das células de cobertura. Em um computador comum, a passada das células de 1 km levou cerca de 6 minutos sem o modelo de erro.
+
 ## DECISÕES DE PROJETO
 
 Mesmo sendo uma reprodução fiel e completa da grade original, alinhada aos [objetivos](#grade-estatística-ibge-em-representação-compacta) apresentados acima, algumas decisões são arbitrárias e se tornam convenções, que não podem ser revisadas depois de homologada a proposta:
 
 * Níveis hierárquicos numerados de 0 a 6: zero é o quadrante de origem, 1 a 6 são os níveis de subdivisão.
 
-* Informação embutida no *gid* de 64 bits: porém **codificação decimal**, para debug e legibilidade humana. Apenas a operação *bitwise* `gid&7` retornando o nível hierárquico, um valor que varia de 0 a 7 no último dígito decimal (3 bits).
+* Informação embutida no *gid* de 64 bits: porém **codificação decimal**, para debug e legibilidade humana. O nível hierárquico é o último dígito decimal, `gid % 10`, e as coordenadas saem por divisão inteira: `X = gid / 10⁹`, `Y = (gid / 10) % 10⁸`. (A operação *bitwise* `gid & 7` também retorna o nível, porque Y é sempre múltiplo de 100.)
 
 * Uso do *nome original* da célula presente no *gid*:  mera conversão de string em bigint, mantendo em decimal a mesma legibilidade para humanos.
 
@@ -180,7 +233,7 @@ Com rótulo e geometria compactados em um simples inteiro de 64 bits (*bigint* n
 
 Column         |   Type   | Comments
 ---------------|----------|--------------
-`gid`          | bigint  NOT NULL PRIMARY KEY | "Geometric IDentifier" com informação embutida (4 bits do nível da grade e ~60 bits para o ponto XY de referência da célula)
+`gid`          | bigint  NOT NULL PRIMARY KEY | "Geometric IDentifier" com informação embutida, em decimal: X e Y do ponto de referência da célula e o nível no último dígito (ver abaixo)
 `pop`          | integer  NOT NULL| população total dentro da célula
 `pop_fem_perc` | smallint NOT NULL| percentual da população do sexo feminino
 `dom_ocu`      | smallint NOT NULL| domicílios ocupados

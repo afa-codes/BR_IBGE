@@ -13,9 +13,9 @@ CREATE TABLE grid_ibge10.censo2010_info (
   -- or info JSONb ...Check memory usage and need for optional informations
 );
 COMMENT ON TABLE grid_ibge10.censo2010_info
-  IS 'Informações do Censo de 2010 organizadas pela Grade Estatística do IBGE, com células codificadas em 4+30+30 bits do identificador gid'
+  IS 'Informações do Censo de 2010 organizadas pela Grade Estatística do IBGE, com células identificadas pelo gid decimal (gid = X·10⁹ + Y·10 + nível)'
 ;
-COMMENT ON COLUMN grid_ibge10.censo2010_info.gid IS 'ID com informação embutida (1+3 bits do nível da grade e 30+30 bits para XY do centroide da célula)';
+COMMENT ON COLUMN grid_ibge10.censo2010_info.gid IS 'ID com informação embutida, em decimal: X (7 dígitos) e Y (8 dígitos) do ponto de referência da célula em EPSG:10857, e o nível no último dígito';
 COMMENT ON COLUMN grid_ibge10.censo2010_info.pop IS 'População total dentro da célula';
 COMMENT ON COLUMN grid_ibge10.censo2010_info.pop_fem_perc IS 'Percentual da população feminina';
 COMMENT ON COLUMN grid_ibge10.censo2010_info.dom_ocu IS 'Domicílios ocupados - particulares permanentes, particulares improvisados e coletivos';
