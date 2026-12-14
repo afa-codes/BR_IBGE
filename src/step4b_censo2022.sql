@@ -16,8 +16,8 @@ CREATE TABLE grid_ibge22.censo2022_info (
   is_cache boolean NOT NULL DEFAULT true
 );
 COMMENT ON TABLE grid_ibge22.censo2022_info
-  IS 'Informações do Censo de 2022 organizadas pela Grade Estatística do IBGE, com células codificadas em 4+30+30 bits do identificador gid';
-COMMENT ON COLUMN grid_ibge22.censo2022_info.gid IS 'ID com informação embutida (1+3 bits do nível da grade e 30+30 bits para XY do centroide da célula)';
+  IS 'Informações do Censo de 2022 organizadas pela Grade Estatística do IBGE, com células identificadas pelo gid decimal (gid = X·10⁹ + Y·10 + nível)';
+COMMENT ON COLUMN grid_ibge22.censo2022_info.gid IS 'ID com informação embutida, em decimal: X (7 dígitos) e Y (8 dígitos) do ponto de referência da célula em EPSG:10857, e o nível no último dígito';
 COMMENT ON COLUMN grid_ibge22.censo2022_info.pop IS 'População total dentro da célula (campo TOTAL do IBGE)';
 COMMENT ON COLUMN grid_ibge22.censo2022_info.dom_ocu IS 'Domicílios ocupados, particulares e coletivos (campo TOTAL_DOM do IBGE)';
 COMMENT ON COLUMN grid_ibge22.censo2022_info.is_cache IS 'Indica que os dados não são originais da célula, são apenas totalizações em cache';

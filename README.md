@@ -154,7 +154,7 @@ Mesmo sendo uma reprodução fiel e completa da grade original, alinhada aos [ob
 
 * Níveis hierárquicos numerados de 0 a 6: zero é o quadrante de origem, 1 a 6 são os níveis de subdivisão.
 
-* Informação embutida no *gid* de 64 bits: porém **codificação decimal**, para debug e legibilidade humana. Apenas a operação *bitwise* `gid&7` retornando o nível hierárquico, um valor que varia de 0 a 7 no último dígito decimal (3 bits).
+* Informação embutida no *gid* de 64 bits: porém **codificação decimal**, para debug e legibilidade humana. O nível hierárquico é o último dígito decimal, `gid % 10`, e as coordenadas saem por divisão inteira: `X = gid / 10⁹`, `Y = (gid / 10) % 10⁸`. (A operação *bitwise* `gid & 7` também retorna o nível, porque Y é sempre múltiplo de 100.)
 
 * Uso do *nome original* da célula presente no *gid*:  mera conversão de string em bigint, mantendo em decimal a mesma legibilidade para humanos.
 
@@ -180,7 +180,7 @@ Com rótulo e geometria compactados em um simples inteiro de 64 bits (*bigint* n
 
 Column         |   Type   | Comments
 ---------------|----------|--------------
-`gid`          | bigint  NOT NULL PRIMARY KEY | "Geometric IDentifier" com informação embutida (4 bits do nível da grade e ~60 bits para o ponto XY de referência da célula)
+`gid`          | bigint  NOT NULL PRIMARY KEY | "Geometric IDentifier" com informação embutida, em decimal: X e Y do ponto de referência da célula e o nível no último dígito (ver abaixo)
 `pop`          | integer  NOT NULL| população total dentro da célula
 `pop_fem_perc` | smallint NOT NULL| percentual da população do sexo feminino
 `dom_ocu`      | smallint NOT NULL| domicílios ocupados
