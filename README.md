@@ -40,6 +40,7 @@ Carregar os dois censos na mesma base (pede confirmação) | `make all` &nbsp; o
 Reconstruir a partir dos *shapefiles* originais do IBGE, com homologação | `make censo2022_fromOrig` &nbsp; ou &nbsp; `make censo2010_fromOrig`
 Gravar a Grade Compacta como CSV zipado em `/tmp` | `make censo2022_toZip` &nbsp; ou &nbsp; `make censo2010_toZip`
 (Re)instalar as funções de conversão para a grade DNGS | `make dngs2022` (já incluído em `make censo2022`)
+Verificar a partição da cobertura DNGS (lento) | `make dngs2022_check`
 Reinstalar só a API (`api.resolver_geo_uri`) | `make api`
 Validar o `datapackage.yaml` (requer *frictionless*) | `make validate`
 Listar todos os alvos | `make help`
@@ -199,7 +200,7 @@ UNION ALL
   FROM grid_ibge22.dngs_nulls(20, 40.0);                     -- sem dados; margem = 4σ
 ```
 
-A soma de `pop` das duas primeiras partes deve ser 203.002.064 habitantes; a diferença, se houver, é a população fora das células de cobertura. Em um computador comum, a passada das células de 1 km levou cerca de 6 minutos sem o modelo de erro.
+Os testes das funções de probabilidade rodam a cada instalação; a verificação de que as zonas `NULL` e as zonas cobertas pela grade do IBGE particionam exatamente as células de cobertura é feita por `make dngs2022_check` (varre a grade IBGE e leva alguns minutos). A soma de `pop` das duas primeiras partes deve ser 203.002.064 habitantes; a diferença, se houver, é a população fora das células de cobertura. Em um computador comum, a passada das células de 1 km levou cerca de 6 minutos sem o modelo de erro.
 
 ## DECISÕES DE PROJETO
 
