@@ -307,6 +307,8 @@ make all          # os dois censos, após confirmação (ou make all CONFIRM=s)
 
 Os _targets_ antigos `all2` e `all1` continuam disponíveis como sinônimos de `censo2010` e `censo2010_fromOrig`.
 
+O `make censo2022` também instala as funções de conversão para a grade DNGS ([`step9_dngs2022.sql`](step9_dngs2022.sql)), que podem ser reinstaladas isoladamente com `make dngs2022`; ver a seção [CONVERSÃO PARA A GRADE DNGS](../README.md#conversão-para-a-grade-dngs-dggs-4n) do README principal.
+
 ### Reproduzindo o processo completo
 
 Se o objetivo for reproduzir, auditorar ou atualizar a partir da **Grade Estatística IBGE Original**, demora um pouco mais e requer um pouco mais de espaço em disco, mas é igualmente simples. Basta executar no terminal Linux, nesta pasta, um dos comandos:
