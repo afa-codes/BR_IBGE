@@ -184,20 +184,22 @@ O *script* [`src/step9_dngs2022.sql`](src/step9_dngs2022.sql) transfere a popula
 * a função `grid_ibge22.dngs_from_ibge(p_ibge_level, p_dx, p_dy, p_level, p_sigma)`, que converte as células IBGE de um nível (5 = 1 km, 6 = 200 m) em zonas de `p_dx × p_dy` metros do nível `p_level`, por ponderação de área exata (as interseções entre células e zonas são retângulos, calculados em aritmética pura), e devolve `(cover_id, i, j, level, pop, dom_ocu, pop_dp, dom_ocu_dp)`;
 * a função `grid_ibge22.dngs_nulls(p_level_max, p_margin)`, que devolve as zonas sem interseção com a grade do IBGE (oceano, países vizinhos), no nível mais grosseiro possível.
 
-As zonas são identificadas por `(cover_id, i, j, level)`, com `(i, j)` contados a partir do canto da célula de cobertura; a conversão para o identificador de zona fica com o *encode* do *framework* DGGS-4N. A convenção de valores é: zona com zero habitantes e zero domicílios **não tem linha** (o zero é presumido); zona sem dados do IBGE tem linha com valores **NULL**. O resultado é multirresolução: as células IBGE de 1 km vão para o nível 20 (1024 m) e as de 200 m para o nível 24 (256 m); o total de uma zona de nível 20 é a sua própria contribuição somada à de suas descendentes de nível 24.
+As funções identificam as zonas por `(cover_id, i, j, level)`, com `(i, j)` contados a partir do canto da célula de cobertura. O identificador de zona (`gid bigint`) é gerado pelo *encode* do *framework* DNGS do Brasil, `fwa_br.encode(x, y, level)`, aplicado ao canto inferior esquerdo da zona, que a função `grid_ibge22.dngs_zone_xy(cover_id, i, j, level)` fornece; pela convenção de borda da DNGS, esse canto identifica a zona sem ambiguidade. A geometria de cada zona sai do *decode* do mesmo *framework*, sem precisar ser armazenada. A tabela final tem as colunas `gid, pop, dom_ocu, pop_dp, dom_ocu_dp`. A convenção de valores é: zona com zero habitantes e zero domicílios **não tem linha** (o zero é presumido); zona sem dados do IBGE tem linha com valores **NULL**. O resultado é multirresolução: as células IBGE de 1 km vão para o nível 20 (1024 m) e as de 200 m para o nível 24 (256 m); o total de uma zona de nível 20 é a sua própria contribuição somada à de suas descendentes de nível 24.
 
 Os desvios-padrão `pop_dp` e `dom_ocu_dp` resultam de um modelo em que cada domicílio está em posição uniforme desconhecida dentro da sua célula IBGE, com erro de localização gaussiano de desvio `p_sigma` metros por eixo; a variância de cada zona é a soma de *n·f·(1−f)*, sendo *f* a probabilidade de o domicílio estar na zona. Com `p_sigma = 0` só a ponderação é considerada, e com `p_sigma` nulo os desvios não são calculados. Os desvios de uma zona-pai devem ser recalculados no nível dela, e não somados a partir das filhas. Uso típico:
 
 ```sql
-CREATE TABLE minha_tabela AS
-  SELECT meu_encode(cover_id, i, j, level) AS zone_id, pop, dom_ocu, pop_dp, dom_ocu_dp
-  FROM grid_ibge22.dngs_from_ibge(5, 1024, 1024, 20, 10.0)   -- 1 km -> nível 20
-UNION ALL
-  SELECT meu_encode(cover_id, i, j, level), pop, dom_ocu, pop_dp, dom_ocu_dp
-  FROM grid_ibge22.dngs_from_ibge(6, 256, 256, 24, 10.0)     -- 200 m -> nível 24
-UNION ALL
-  SELECT meu_encode(cover_id, i, j, level), pop, dom_ocu, pop_dp, dom_ocu_dp
-  FROM grid_ibge22.dngs_nulls(20, 40.0);                     -- sem dados; margem = 4σ
+CREATE TABLE grid_ibge22.dngs_censo2022 AS
+  SELECT fwa_br.encode(z.x, z.y, t.level) AS gid, t.pop, t.dom_ocu, t.pop_dp, t.dom_ocu_dp
+  FROM (
+    SELECT * FROM grid_ibge22.dngs_from_ibge(5, 1024, 1024, 20, 10.0)   -- 1 km -> nível 20
+    UNION ALL
+    SELECT * FROM grid_ibge22.dngs_from_ibge(6, 256, 256, 24, 10.0)     -- 200 m -> nível 24
+    UNION ALL
+    SELECT * FROM grid_ibge22.dngs_nulls(20, 40.0)                      -- sem dados; margem = 4σ
+  ) t,
+  LATERAL grid_ibge22.dngs_zone_xy(t.cover_id, t.i, t.j, t.level) z;
+ALTER TABLE grid_ibge22.dngs_censo2022 ADD PRIMARY KEY (gid);
 ```
 
 Os testes das funções de probabilidade rodam a cada instalação; a verificação de que as zonas `NULL` e as zonas cobertas pela grade do IBGE particionam exatamente as células de cobertura é feita por `make dngs2022_check` (varre a grade IBGE e leva alguns minutos). A soma de `pop` das duas primeiras partes deve ser 203.002.064 habitantes; a diferença, se houver, é a população fora das células de cobertura. Em um computador comum, a passada das células de 1 km levou cerca de 6 minutos sem o modelo de erro.

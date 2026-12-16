@@ -4,8 +4,10 @@
 -- Referência da grade DNGS / DGGS-4N: https://github.com/AddressForAll/DGGS-4N
 --
 -- Requer o Censo 2022 carregado no schema grid_ibge22 (make censo2022). Instalação: make dngs2022.
--- As funções devolvem zonas identificadas por (cover_id, i, j, level); a conversão para o
--- identificador de zona (zone_id) fica com o encode do framework DGGS-4N.
+-- As funções devolvem zonas identificadas por (cover_id, i, j, level). O identificador de zona (gid bigint)
+-- é obtido pelo encode do framework DNGS do Brasil, fwa_br.encode(x, y, level), aplicado ao canto
+-- inferior esquerdo da zona, dado por dngs_zone_xy(cover_id, i, j, level); a geometria da zona, quando
+-- necessária, sai do decode do mesmo framework e não precisa ser armazenada.
 -- Coordenadas em EPSG:10857 (SIRGAS 2000 / Brazil Albers).
 --
 -- Modelo: cada domicílio está em posição uniforme desconhecida na sua célula IBGE, e a coordenada
@@ -14,17 +16,20 @@
 -- é a soma de n·f·(1−f), com o domicílio como unidade (para pop, corrigida pelo tamanho médio do domicílio).
 -- Com p_sigma = 0 o método é a ponderação por área usual.
 --
--- Uso típico (células IBGE de 1 km -> nível 20; de 200 m -> nível 24; σ = 10 m; zonas sem dados como NULL):
+-- Uso típico (células IBGE de 1 km -> nível 20; de 200 m -> nível 24; σ = 10 m; zonas sem dados como NULL),
+-- gerando a tabela final <gid, pop, dom_ocu, pop_dp, dom_ocu_dp>:
 --
---   CREATE TABLE minha_tabela AS
---     SELECT meu_encode(cover_id, i, j, level) AS zone_id, pop, dom_ocu, pop_dp, dom_ocu_dp
---     FROM grid_ibge22.dngs_from_ibge(5, 1024, 1024, 20, 10.0)
---   UNION ALL
---     SELECT meu_encode(cover_id, i, j, level), pop, dom_ocu, pop_dp, dom_ocu_dp
---     FROM grid_ibge22.dngs_from_ibge(6, 256, 256, 24, 10.0)
---   UNION ALL
---     SELECT meu_encode(cover_id, i, j, level), pop, dom_ocu, pop_dp, dom_ocu_dp
---     FROM grid_ibge22.dngs_nulls(20, 40.0);
+--   CREATE TABLE grid_ibge22.dngs_censo2022 AS
+--     SELECT fwa_br.encode(z.x, z.y, t.level) AS gid, t.pop, t.dom_ocu, t.pop_dp, t.dom_ocu_dp
+--     FROM (
+--       SELECT * FROM grid_ibge22.dngs_from_ibge(5, 1024, 1024, 20, 10.0)
+--       UNION ALL
+--       SELECT * FROM grid_ibge22.dngs_from_ibge(6, 256, 256, 24, 10.0)
+--       UNION ALL
+--       SELECT * FROM grid_ibge22.dngs_nulls(20, 40.0)
+--     ) t,
+--     LATERAL grid_ibge22.dngs_zone_xy(t.cover_id, t.i, t.j, t.level) z;
+--   ALTER TABLE grid_ibge22.dngs_censo2022 ADD PRIMARY KEY (gid);
 --
 -- O resultado é multirresolução: uma zona de nível 20 guarda só a contribuição das células IBGE de 1 km;
 -- o total da sua área é ela mais as descendentes de nível 24 (agregação hierárquica exata).
@@ -234,17 +239,38 @@ $f$ LANGUAGE plpgsql;
 COMMENT ON FUNCTION grid_ibge22.dngs_nulls
   IS 'Zonas DNGS (cover_id, i, j, level) sem interseção com a grade IBGE, no nível mais grosseiro possível, com valores NULL.';
 
--- Uso, junto das duas passadas de dados:
+-------------------------------------------------------------------------------
+-- Canto de uma zona: ponto de entrada para o encode do framework DNGS.
+-- Pela convenção de borda da DNGS (intervalos semiabertos [x0,x1) e [y0,y1); o vértice de origem e as duas
+-- arestas que partem dele pertencem à zona), o canto inferior esquerdo identifica a zona sem ambiguidade.
+-- Dimensões da zona no nível L: 2^(20 − floor(L/2)) × 2^(20 − ceil(L/2)) metros.
+
+CREATE OR REPLACE FUNCTION grid_ibge22.dngs_zone_xy(
+  p_cover_id text, p_i int, p_j int, p_level int,
+  OUT x int, OUT y int
+) AS $f$
+  SELECT k.x0 + p_i * (2^(20 - p_level/2))::int,
+         k.y0 + p_j * (2^(20 - (p_level+1)/2))::int
+  FROM grid_ibge22.dngs_cover k
+  WHERE k.cover_id = p_cover_id
+$f$ LANGUAGE SQL STABLE PARALLEL SAFE;
+
+COMMENT ON FUNCTION grid_ibge22.dngs_zone_xy
+  IS 'Canto inferior esquerdo (EPSG:10857) da zona DNGS (cover_id, i, j, level), para uso com fwa_br.encode(x, y, level).';
+
+-- Uso, gerando a tabela final com o identificador do framework DNGS:
 --
---   CREATE TABLE minha_tabela AS
---     SELECT meu_encode(cover_id, i, j, level) AS zone_id, pop, dom_ocu, pop_dp, dom_ocu_dp
---     FROM grid_ibge22.dngs_from_ibge(5, 1024, 1024, 20, 10.0)
---   UNION ALL
---     SELECT meu_encode(cover_id, i, j, level), pop, dom_ocu, pop_dp, dom_ocu_dp
---     FROM grid_ibge22.dngs_from_ibge(6, 256, 256, 24, 10.0)
---   UNION ALL
---     SELECT meu_encode(cover_id, i, j, level), pop, dom_ocu, pop_dp, dom_ocu_dp
---     FROM grid_ibge22.dngs_nulls(20, 40.0);
+--   CREATE TABLE grid_ibge22.dngs_censo2022 AS
+--     SELECT fwa_br.encode(z.x, z.y, t.level) AS gid, t.pop, t.dom_ocu, t.pop_dp, t.dom_ocu_dp
+--     FROM (
+--       SELECT * FROM grid_ibge22.dngs_from_ibge(5, 1024, 1024, 20, 10.0)
+--       UNION ALL
+--       SELECT * FROM grid_ibge22.dngs_from_ibge(6, 256, 256, 24, 10.0)
+--       UNION ALL
+--       SELECT * FROM grid_ibge22.dngs_nulls(20, 40.0)
+--     ) t,
+--     LATERAL grid_ibge22.dngs_zone_xy(t.cover_id, t.i, t.j, t.level) z;
+--   ALTER TABLE grid_ibge22.dngs_censo2022 ADD PRIMARY KEY (gid);
 
 -------------------------------------------------------------------------------
 -- 5. Conferência (opcional): as duas passadas devem somar 203.002.064 habitantes e 72.546.543
@@ -277,6 +303,12 @@ BEGIN
     ASSERT abs( (SELECT sum(grid_ibge22.overlap1d(0,200,k*256.0,(k+1)*256.0,s)) FROM generate_series(-5,5) k) - 1 ) < 1e-9,
            format('6.1.8. conservação: soma das frações num eixo = 1 (σ=%s)', s);
   END LOOP;
+  ASSERT (SELECT (x,y) = (5031288,7774552) FROM grid_ibge22.dngs_zone_xy('0T',214,255,20)),
+         '6.1.10. dngs_zone_xy: canto da zona ("0T", 214, 255) no nível 20';
+  ASSERT (SELECT (x,y) = (4689016,8032088) FROM grid_ibge22.dngs_zone_xy('1',3615,1002,24)),
+         '6.1.11. dngs_zone_xy: canto da zona ("1", 3615, 1002) no nível 24';
+  ASSERT (SELECT (x,y) = (6909304,9872728) FROM grid_ibge22.dngs_zone_xy('2',0,0,0)),
+         '6.1.12. dngs_zone_xy: a zona (0, 0) no nível da cobertura é o seu canto';
   ASSERT abs(1 - grid_ibge22.overlap1d(0,200,0,200,5)^2 - 0.0399) < 0.001,
          '6.1.9. σ=5 m: cerca de 4% de troca com vizinhas numa célula de 200 m';
 END;
