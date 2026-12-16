@@ -31,6 +31,9 @@
 --     LATERAL grid_ibge22.dngs_zone_xy(t.cover_id, t.i, t.j, t.level) z;
 --   ALTER TABLE grid_ibge22.dngs_censo2022 ADD PRIMARY KEY (gid);
 --
+-- Os valores saem como real (4 bytes), suficiente para a precisão dos dados; ao somar muitas zonas,
+-- converta antes para double precision, ex. sum(pop::float8), pois sum() de real acumula em real.
+--
 -- O resultado é multirresolução: uma zona de nível 20 guarda só a contribuição das células IBGE de 1 km;
 -- o total da sua área é ela mais as descendentes de nível 24 (agregação hierárquica exata).
 --
@@ -96,7 +99,8 @@ $f$ LANGUAGE SQL IMMUTABLE PARALLEL SAFE;
 -------------------------------------------------------------------------------
 -- 3. Conversão
 
-CREATE OR REPLACE FUNCTION grid_ibge22.dngs_from_ibge(
+DROP FUNCTION IF EXISTS grid_ibge22.dngs_from_ibge(int, int, int, int, float8);
+CREATE FUNCTION grid_ibge22.dngs_from_ibge(
   p_ibge_level int,          -- células IBGE de origem: 5 (1 km), 6 (200 m) ou NULL (ambas)
   p_dx int,                  -- largura da zona DNGS de destino (m), potência de 2
   p_dy int,                  -- altura da zona DNGS de destino (m), potência de 2
@@ -108,10 +112,10 @@ CREATE OR REPLACE FUNCTION grid_ibge22.dngs_from_ibge(
   i int,                     -- índice da zona em x, a partir de x0 da cobertura
   j int,                     -- índice da zona em y, a partir de y0 da cobertura
   level int,
-  pop float8,
-  dom_ocu float8,
-  pop_dp float8,             -- desvio-padrão de pop (NULL se p_sigma é NULL)
-  dom_ocu_dp float8          -- desvio-padrão de dom_ocu (NULL se p_sigma é NULL)
+  pop real,                  -- valor esperado (fracionário); cálculo interno em double precision
+  dom_ocu real,
+  pop_dp real,               -- desvio-padrão de pop (NULL se p_sigma é NULL)
+  dom_ocu_dp real            -- desvio-padrão de dom_ocu (NULL se p_sigma é NULL)
 ) AS $f$
   WITH src AS (
     SELECT c.pop, c.dom_ocu,
@@ -141,12 +145,12 @@ CREATE OR REPLACE FUNCTION grid_ibge22.dngs_from_ibge(
          least(k.sy/p_dy - 1, ceil((sy1 + 4*coalesce(p_sigma,0) - k.y0)/p_dy::float8)::int - 1) ) zj
   )
   SELECT cover_id, zi, zj, p_level,
-         SUM(w.pop * f),
-         SUM(w.dom_ocu * f),
+         SUM(w.pop * f)::real,
+         SUM(w.dom_ocu * f)::real,
          CASE WHEN p_sigma IS NOT NULL THEN
            sqrt(SUM( CASE WHEN w.dom_ocu > 0 THEN f*(1-f) * w.pop::float8*w.pop / w.dom_ocu
-                          ELSE w.pop * f * (1-f) END )) END,
-         CASE WHEN p_sigma IS NOT NULL THEN sqrt(SUM(w.dom_ocu * f * (1-f))) END
+                          ELSE w.pop * f * (1-f) END ))::real END,
+         CASE WHEN p_sigma IS NOT NULL THEN sqrt(SUM(w.dom_ocu * f * (1-f)))::real END
   FROM w
   WHERE f > 1e-9
   GROUP BY cover_id, zi, zj
@@ -171,12 +175,13 @@ COMMENT ON FUNCTION grid_ibge22.dngs_from_ibge
 -- p_margin: amplia a pegada em metros, para ficar coerente com o vazamento do erro de localização
 -- em dngs_from_ibge (use 4·σ, ex. 40 para σ = 10; 0 quando p_sigma for 0 ou NULL).
 
-CREATE OR REPLACE FUNCTION grid_ibge22.dngs_nulls(
+DROP FUNCTION IF EXISTS grid_ibge22.dngs_nulls(int, float8);
+CREATE FUNCTION grid_ibge22.dngs_nulls(
   p_level_max int DEFAULT 20,   -- nível mais fino das zonas NULL
   p_margin float8 DEFAULT 0     -- ampliação da pegada IBGE (m)
 ) RETURNS TABLE (
   cover_id text, i int, j int, level int,
-  pop float8, dom_ocu float8, pop_dp float8, dom_ocu_dp float8
+  pop real, dom_ocu real, pop_dp real, dom_ocu_dp real
 ) AS $f$
 DECLARE
   dx int := (2^(20 - p_level_max/2))::int;
@@ -217,13 +222,13 @@ BEGIN
   RETURN QUERY
   -- coberturas inteiramente fora da grade IBGE
   SELECT k.cover_id, 0, 0, 40 - round(ln(k.sx::float8*k.sy)/ln(2))::int,
-         NULL::float8, NULL::float8, NULL::float8, NULL::float8
+         NULL::real, NULL::real, NULL::real, NULL::real
   FROM grid_ibge22.dngs_cover k
   WHERE NOT EXISTS (SELECT 1 FROM _dngs_cov c WHERE c.cid = k.cover_id)
   UNION ALL
   -- filhas não cobertas de zonas cobertas
   SELECT p.cid, ch.ci, ch.cj, p.lv + 1,
-         NULL::float8, NULL::float8, NULL::float8, NULL::float8
+         NULL::real, NULL::real, NULL::real, NULL::real
   FROM _dngs_cov p,
     LATERAL (SELECT CASE WHEN (p.lv+1) % 2 = 0 THEN 2*p.zi + d ELSE p.zi END AS ci,
                     CASE WHEN (p.lv+1) % 2 = 1 THEN 2*p.zj + d ELSE p.zj END AS cj
@@ -276,7 +281,7 @@ COMMENT ON FUNCTION grid_ibge22.dngs_zone_xy
 -- 5. Conferência (opcional): as duas passadas devem somar 203.002.064 habitantes e 72.546.543
 --    domicílios, se o mosaico de coberturas abranger toda a população; a diferença é o que ficou de fora.
 --
--- SELECT round(sum(pop)) pop, round(sum(dom_ocu)) dom_ocu FROM (
+-- SELECT round(sum(pop::float8)) pop, round(sum(dom_ocu::float8)) dom_ocu FROM (
 --   SELECT pop, dom_ocu FROM grid_ibge22.dngs_from_ibge(5, 1024, 1024, 20)
 --   UNION ALL
 --   SELECT pop, dom_ocu FROM grid_ibge22.dngs_from_ibge(6, 256, 256, 24)
