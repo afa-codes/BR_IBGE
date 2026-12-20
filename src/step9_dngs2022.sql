@@ -10,23 +10,24 @@
 -- necessária, sai do decode do mesmo framework e não precisa ser armazenada.
 -- Coordenadas em EPSG:10857 (SIRGAS 2000 / Brazil Albers).
 --
--- Modelo: cada domicílio está em posição uniforme desconhecida na sua célula IBGE, e a coordenada
--- usada pelo IBGE tem erro gaussiano de desvio p_sigma (metros, por eixo). A fração f de uma célula
--- IBGE atribuída a uma zona DNGS é a probabilidade de o domicílio estar na zona; a variância da zona
--- é a soma de n·f·(1−f), com o domicílio como unidade (para pop, corrigida pelo tamanho médio do domicílio).
--- Com p_sigma = 0 o método é a ponderação por área usual.
+-- Modelo: a população de cada célula IBGE é espalhada pela própria célula suavizada por um núcleo
+-- triangular de meia-largura p_suav·W (seção 2), o que evita o batimento entre a grade IBGE de 1000 m
+-- e a grade DNGS de 1024 m; a fração f de uma célula atribuída a uma zona é a probabilidade de um
+-- domicílio da célula estar na zona. A variância da zona é a soma de n·f·(1−f), com o domicílio como
+-- unidade (para pop, corrigida pelo tamanho médio do domicílio). Com p_suav = 0 o método é a
+-- ponderação por área usual.
 --
--- Uso típico (células IBGE de 1 km -> nível 20; de 200 m -> nível 24; σ = 10 m; zonas sem dados como NULL),
--- gerando a tabela final <gid, pop, dom_ocu, pop_dp, dom_ocu_dp>:
+-- Uso típico (células IBGE de 1 km -> nível 20; de 200 m -> nível 24; suavização completa; zonas sem dados
+-- como NULL), gerando a tabela final <gid, pop, dom_ocu, pop_dp, dom_ocu_dp>:
 --
 --   CREATE TABLE grid_ibge22.dngs_censo2022 AS
 --     SELECT fwa_br.encode(z.x, z.y, t.level) AS gid, t.pop, t.dom_ocu, t.pop_dp, t.dom_ocu_dp
 --     FROM (
---       SELECT * FROM grid_ibge22.dngs_from_ibge(5, 1024, 1024, 20, 10.0)
+--       SELECT * FROM grid_ibge22.dngs_from_ibge(5, 1024, 1024, 20, 1.0, true)
 --       UNION ALL
---       SELECT * FROM grid_ibge22.dngs_from_ibge(6, 256, 256, 24, 10.0)
+--       SELECT * FROM grid_ibge22.dngs_from_ibge(6, 256, 256, 24, 1.0, true)
 --       UNION ALL
---       SELECT * FROM grid_ibge22.dngs_nulls(20, 40.0)
+--       SELECT * FROM grid_ibge22.dngs_nulls(20, 1000.0)
 --     ) t,
 --     LATERAL grid_ibge22.dngs_zone_xy(t.cover_id, t.i, t.j, t.level) z;
 --   ALTER TABLE grid_ibge22.dngs_censo2022 ADD PRIMARY KEY (gid);
@@ -71,93 +72,109 @@ INSERT INTO grid_ibge22.dngs_cover (cover_id, x0, y0, sx, sy) VALUES
   ('f',  5860728, 10921304, 1048576, 1048576);
 
 -------------------------------------------------------------------------------
--- 2. Funções auxiliares de probabilidade
+-- 2. Núcleo de suavização (anti-aliasing)
+--
+-- A grade IBGE (1000 m e 200 m) e a grade DNGS (potências de 2: 1024 m, 256 m...) têm passos
+-- quase iguais e incomensuráveis. A ponderação por área pura (densidade uniforme dentro de cada
+-- célula IBGE, descontínua nas bordas) gera um batimento (moiré) de período 1000·1024/24 ≈ 42,7 km:
+-- perto da fase em que as bordas quase coincidem, cada zona leva uma fatia estreita da célula
+-- vizinha, e o mapa ganha linhas de zonas com valores muito pequenos.
+--
+-- O remédio é reconstruir a densidade de forma contínua antes de integrar nas zonas: a população de
+-- cada célula IBGE de lado W é espalhada pela convolução da própria célula com um núcleo triangular
+-- de meia-largura b = p_suav·W (o triângulo é a convolução de duas caixas de largura b). Com p_suav = 1
+-- a densidade é um B-spline quadrático por eixo, que anula as frequências da grade IBGE e
+-- praticamente elimina o batimento. Cada célula conserva a sua massa total (Σf = 1); o custo é espalhar
+-- a população até b metros além da célula (desvio-padrão do núcleo: b/√6 ≈ 0,41·W por eixo).
+-- Com p_suav = 0 o método é a ponderação por área usual.
+--
+-- G é a segunda primitiva do núcleo triangular (G' = CDF do núcleo), que torna a fração de
+-- sobreposição uma soma de quatro termos, em aritmética pura.
 
--- CDF da normal padrão (PostgreSQL não tem erf nativo; Abramowitz-Stegun 7.1.26, erro < 1,5e-7)
-CREATE OR REPLACE FUNCTION grid_ibge22.ncdf(z float8) RETURNS float8 AS $f$
-  SELECT CASE WHEN z IS NULL THEN NULL WHEN z > 8 THEN 1.0 WHEN z < -8 THEN 0.0 ELSE
-    0.5 * (1 + sign(x) * (1 - ((((1.061405429*t - 1.453152027)*t + 1.421413741)*t - 0.284496736)*t + 0.254829592)*t * exp(-x*x)))
-  END
-  FROM (SELECT z/sqrt(2.0) AS x, 1/(1 + 0.3275911*abs(z/sqrt(2.0))) AS t) a
+CREATE OR REPLACE FUNCTION grid_ibge22.gtri(u float8, b float8) RETURNS float8 AS $f$
+  SELECT CASE WHEN b <= 0 OR u >= b THEN greatest(u, 0)
+              WHEN u <= -b THEN 0
+              WHEN u < 0 THEN (u + b)^3 / (6*b*b)
+              ELSE u + (b - u)^3 / (6*b*b) END
 $f$ LANGUAGE SQL IMMUTABLE PARALLEL SAFE;
 
--- Primitiva de Φ(u/σ): G(u) = u·Φ(u/σ) + σ·φ(u/σ); com σ = 0 vira max(u, 0)
-CREATE OR REPLACE FUNCTION grid_ibge22.gint(u float8, sigma float8) RETURNS float8 AS $f$
-  SELECT CASE WHEN sigma <= 0 THEN greatest(u,0)
-    WHEN u/sigma > 8 THEN u WHEN u/sigma < -8 THEN 0
-    ELSE u*grid_ibge22.ncdf(u/sigma) + sigma*exp(-0.5*(u/sigma)^2)/sqrt(2*pi()) END
-$f$ LANGUAGE SQL IMMUTABLE PARALLEL SAFE;
-
--- Probabilidade, num eixo, de um ponto uniforme em [s0,s1) deslocado por erro N(0,σ²) cair em [t0,t1).
--- Com σ = 0 é a fração de sobreposição usual (comprimento da interseção / lado da origem).
-CREATE OR REPLACE FUNCTION grid_ibge22.overlap1d(s0 float8, s1 float8, t0 float8, t1 float8, sigma float8)
+-- Fração, num eixo, da massa de uma célula [s0,s1) suavizada pelo núcleo triangular de meia-largura b
+-- que cai na zona [t0,t1). Com b = 0 é a fração de sobreposição usual (interseção / lado da célula).
+DROP FUNCTION IF EXISTS grid_ibge22.overlap1d(float8, float8, float8, float8, float8);
+CREATE FUNCTION grid_ibge22.overlap1d(s0 float8, s1 float8, t0 float8, t1 float8, b float8)
 RETURNS float8 AS $f$
-  SELECT ( grid_ibge22.gint(t1-s0,sigma) - grid_ibge22.gint(t1-s1,sigma)
-         - grid_ibge22.gint(t0-s0,sigma) + grid_ibge22.gint(t0-s1,sigma) ) / (s1-s0)
+  SELECT ( grid_ibge22.gtri(t1-s0,b) - grid_ibge22.gtri(t1-s1,b)
+         - grid_ibge22.gtri(t0-s0,b) + grid_ibge22.gtri(t0-s1,b) ) / (s1-s0)
 $f$ LANGUAGE SQL IMMUTABLE PARALLEL SAFE;
+
+DROP FUNCTION IF EXISTS grid_ibge22.gint(float8, float8);
+DROP FUNCTION IF EXISTS grid_ibge22.ncdf(float8);
 
 -------------------------------------------------------------------------------
 -- 3. Conversão
 
 DROP FUNCTION IF EXISTS grid_ibge22.dngs_from_ibge(int, int, int, int, float8);
+DROP FUNCTION IF EXISTS grid_ibge22.dngs_from_ibge(int, int, int, int, float8, boolean);
 CREATE FUNCTION grid_ibge22.dngs_from_ibge(
-  p_ibge_level int,          -- células IBGE de origem: 5 (1 km), 6 (200 m) ou NULL (ambas)
-  p_dx int,                  -- largura da zona DNGS de destino (m), potência de 2
-  p_dy int,                  -- altura da zona DNGS de destino (m), potência de 2
-  p_level int,               -- nível DNGS correspondente (ex.: 1024x1024 = 20; 256x256 = 24)
-  p_sigma float8 DEFAULT NULL -- desvio do erro de localização, por eixo (m); 0 = só ponderação;
-                              -- NULL = só ponderação, sem calcular os desvios (pop_dp e dom_ocu_dp saem NULL)
+  p_ibge_level int,            -- células IBGE de origem: 5 (1 km), 6 (200 m) ou NULL (ambas)
+  p_dx int,                    -- largura da zona DNGS de destino (m), potência de 2
+  p_dy int,                    -- altura da zona DNGS de destino (m), potência de 2
+  p_level int,                 -- nível DNGS correspondente (ex.: 1024x1024 = 20; 256x256 = 24)
+  p_suav float8 DEFAULT 1.0,   -- meia-largura do núcleo de suavização, em fração do lado da célula IBGE;
+                               -- 1 = anti-aliasing recomendado; 0 = ponderação por área pura
+  p_dp boolean DEFAULT false   -- calcula os desvios-padrão (senão pop_dp e dom_ocu_dp saem NULL)
 ) RETURNS TABLE (
   cover_id text,
-  i int,                     -- índice da zona em x, a partir de x0 da cobertura
-  j int,                     -- índice da zona em y, a partir de y0 da cobertura
+  i int,                       -- índice da zona em x, a partir de x0 da cobertura
+  j int,                       -- índice da zona em y, a partir de y0 da cobertura
   level int,
-  pop real,                  -- valor esperado (fracionário); cálculo interno em double precision
+  pop real,                    -- valor esperado (fracionário); cálculo interno em double precision
   dom_ocu real,
-  pop_dp real,               -- desvio-padrão de pop (NULL se p_sigma é NULL)
-  dom_ocu_dp real            -- desvio-padrão de dom_ocu (NULL se p_sigma é NULL)
+  pop_dp real,                 -- desvio-padrão de pop (NULL se p_dp é falso)
+  dom_ocu_dp real              -- desvio-padrão de dom_ocu (NULL se p_dp é falso)
 ) AS $f$
   WITH src AS (
     SELECT c.pop, c.dom_ocu,
            xy[1]-h AS sx0, xy[1]+h AS sx1,
-           xy[2]-h AS sy0, xy[2]+h AS sy1
+           xy[2]-h AS sy0, xy[2]+h AS sy1,
+           2*h*greatest(coalesce(p_suav,0),0) AS b      -- meia-largura do núcleo (m)
     FROM grid_ibge22.censo2022_info c,
          LATERAL (SELECT grid_ibge22.gid_to_xyLcenter(c.gid) AS xy) a,
-         LATERAL (SELECT grid_ibge22.level_to_size(xy[3])/2 AS h) b
+         LATERAL (SELECT grid_ibge22.level_to_size(xy[3])/2.0 AS h) hh
     WHERE NOT c.is_cache
       AND (p_ibge_level IS NULL OR (c.gid & 7) = p_ibge_level)
       AND (c.pop > 0 OR c.dom_ocu > 0)
   ), w AS (
     SELECT k.cover_id, zi, zj, s.pop, s.dom_ocu,
-           grid_ibge22.overlap1d(sx0, sx1, k.x0 + zi*p_dx::float8, k.x0 + (zi+1)*p_dx::float8, coalesce(p_sigma,0))
-         * grid_ibge22.overlap1d(sy0, sy1, k.y0 + zj*p_dy::float8, k.y0 + (zj+1)*p_dy::float8, coalesce(p_sigma,0)) AS f
+           grid_ibge22.overlap1d(sx0, sx1, k.x0 + zi*p_dx::float8, k.x0 + (zi+1)*p_dx::float8, s.b)
+         * grid_ibge22.overlap1d(sy0, sy1, k.y0 + zj*p_dy::float8, k.y0 + (zj+1)*p_dy::float8, s.b) AS f
     FROM src s
-      -- coberturas que a célula IBGE (ampliada em 4σ) intersecta:
+      -- coberturas que a célula IBGE ampliada pelo núcleo (b) intersecta:
       JOIN grid_ibge22.dngs_cover k
-        ON sx1 + 4*coalesce(p_sigma,0) > k.x0 AND sx0 - 4*coalesce(p_sigma,0) < k.x0 + k.sx
-       AND sy1 + 4*coalesce(p_sigma,0) > k.y0 AND sy0 - 4*coalesce(p_sigma,0) < k.y0 + k.sy,
+        ON sx1 + s.b > k.x0 AND sx0 - s.b < k.x0 + k.sx
+       AND sy1 + s.b > k.y0 AND sy0 - s.b < k.y0 + k.sy,
       -- zonas atingidas, presas ao interior da cobertura:
       LATERAL generate_series(
-         greatest(0, floor((sx0 - 4*coalesce(p_sigma,0) - k.x0)/p_dx::float8)::int),
-         least(k.sx/p_dx - 1, ceil((sx1 + 4*coalesce(p_sigma,0) - k.x0)/p_dx::float8)::int - 1) ) zi,
+         greatest(0, floor((sx0 - s.b - k.x0)/p_dx::float8)::int),
+         least(k.sx/p_dx - 1, ceil((sx1 + s.b - k.x0)/p_dx::float8)::int - 1) ) zi,
       LATERAL generate_series(
-         greatest(0, floor((sy0 - 4*coalesce(p_sigma,0) - k.y0)/p_dy::float8)::int),
-         least(k.sy/p_dy - 1, ceil((sy1 + 4*coalesce(p_sigma,0) - k.y0)/p_dy::float8)::int - 1) ) zj
+         greatest(0, floor((sy0 - s.b - k.y0)/p_dy::float8)::int),
+         least(k.sy/p_dy - 1, ceil((sy1 + s.b - k.y0)/p_dy::float8)::int - 1) ) zj
   )
   SELECT cover_id, zi, zj, p_level,
          SUM(w.pop * f)::real,
          SUM(w.dom_ocu * f)::real,
-         CASE WHEN p_sigma IS NOT NULL THEN
+         CASE WHEN p_dp THEN
            sqrt(SUM( CASE WHEN w.dom_ocu > 0 THEN f*(1-f) * w.pop::float8*w.pop / w.dom_ocu
                           ELSE w.pop * f * (1-f) END ))::real END,
-         CASE WHEN p_sigma IS NOT NULL THEN sqrt(SUM(w.dom_ocu * f * (1-f)))::real END
+         CASE WHEN p_dp THEN sqrt(SUM(w.dom_ocu * f * (1-f)))::real END
   FROM w
   WHERE f > 1e-9
   GROUP BY cover_id, zi, zj
 $f$ LANGUAGE SQL STABLE PARALLEL SAFE;
 
 COMMENT ON FUNCTION grid_ibge22.dngs_from_ibge
-  IS 'Converte pop e dom_ocu da Grade Estatística IBGE (censo2022_info) para zonas DNGS (cover_id, i, j, level) de p_dx x p_dy metros, com desvios-padrão do erro de ponderação e de localização (p_sigma).';
+  IS 'Converte pop e dom_ocu da Grade Estatística IBGE (censo2022_info) para zonas DNGS (cover_id, i, j, level) de p_dx x p_dy metros, com suavização anti-aliasing (p_suav) e, opcionalmente, desvios-padrão (p_dp).';
 
 -------------------------------------------------------------------------------
 -- 4. Zonas sem dados (NULL)
@@ -172,8 +189,8 @@ COMMENT ON FUNCTION grid_ibge22.dngs_from_ibge
 -- ímpares são retângulos horizontais (largura = 2 × altura). Nível 20 = 1024 × 1024 m.
 -- A pegada da grade IBGE é a união das suas células de 1 km (inclusive as subdivididas em 200 m).
 --
--- p_margin: amplia a pegada em metros, para ficar coerente com o vazamento do erro de localização
--- em dngs_from_ibge (use 4·σ, ex. 40 para σ = 10; 0 quando p_sigma for 0 ou NULL).
+-- p_margin: amplia a pegada em metros, para ficar coerente com o espalhamento da suavização em
+-- dngs_from_ibge (use p_suav·1000, ex. 1000 para p_suav = 1; 0 quando p_suav for 0).
 
 DROP FUNCTION IF EXISTS grid_ibge22.dngs_nulls(int, float8);
 CREATE FUNCTION grid_ibge22.dngs_nulls(
@@ -268,11 +285,11 @@ COMMENT ON FUNCTION grid_ibge22.dngs_zone_xy
 --   CREATE TABLE grid_ibge22.dngs_censo2022 AS
 --     SELECT fwa_br.encode(z.x, z.y, t.level) AS gid, t.pop, t.dom_ocu, t.pop_dp, t.dom_ocu_dp
 --     FROM (
---       SELECT * FROM grid_ibge22.dngs_from_ibge(5, 1024, 1024, 20, 10.0)
+--       SELECT * FROM grid_ibge22.dngs_from_ibge(5, 1024, 1024, 20, 1.0, true)
 --       UNION ALL
---       SELECT * FROM grid_ibge22.dngs_from_ibge(6, 256, 256, 24, 10.0)
+--       SELECT * FROM grid_ibge22.dngs_from_ibge(6, 256, 256, 24, 1.0, true)
 --       UNION ALL
---       SELECT * FROM grid_ibge22.dngs_nulls(20, 40.0)
+--       SELECT * FROM grid_ibge22.dngs_nulls(20, 1000.0)
 --     ) t,
 --     LATERAL grid_ibge22.dngs_zone_xy(t.cover_id, t.i, t.j, t.level) z;
 --   ALTER TABLE grid_ibge22.dngs_censo2022 ADD PRIMARY KEY (gid);
@@ -290,32 +307,32 @@ COMMENT ON FUNCTION grid_ibge22.dngs_zone_xy
 -------------------------------------------------------------------------------
 -- 6. Testes
 --
--- 6.1. Testes das funções de probabilidade (rápidos, rodam a cada instalação).
+-- 6.1. Testes das funções de suavização (rápidos, rodam a cada instalação).
 
 DO $tests$
 DECLARE
   s float8;
 BEGIN
-  RAISE NOTICE '6.1. Testando ncdf, gint e overlap1d...';
-  ASSERT abs(grid_ibge22.ncdf(0) - 0.5) < 1e-9,                 '6.1.1. ncdf(0) = 0,5';
-  ASSERT abs(grid_ibge22.ncdf(1.959964) - 0.975) < 1e-6,        '6.1.2. ncdf(1,96) = 0,975';
-  ASSERT grid_ibge22.ncdf(9) = 1 AND grid_ibge22.ncdf(-9) = 0,  '6.1.3. caudas da ncdf';
-  ASSERT grid_ibge22.overlap1d(0,200,100,356,0) = 0.5,          '6.1.4. σ=0: metade da célula na zona';
-  ASSERT grid_ibge22.overlap1d(0,200,-56,100,0) = 0.5,          '6.1.5. σ=0: a outra metade';
-  ASSERT grid_ibge22.overlap1d(0,200,300,556,0) = 0,            '6.1.6. σ=0: zona sem interseção';
-  ASSERT grid_ibge22.overlap1d(0,1000,0,1000,0) = 1,            '6.1.7. σ=0: zona igual à célula';
-  FOR s IN SELECT unnest(array[0, 5, 10, 50]) LOOP
-    ASSERT abs( (SELECT sum(grid_ibge22.overlap1d(0,200,k*256.0,(k+1)*256.0,s)) FROM generate_series(-5,5) k) - 1 ) < 1e-9,
-           format('6.1.8. conservação: soma das frações num eixo = 1 (σ=%s)', s);
+  RAISE NOTICE '6.1. Testando gtri e overlap1d...';
+  ASSERT grid_ibge22.overlap1d(0,200,100,356,0) = 0.5,          '6.1.4. b=0: metade da célula na zona';
+  ASSERT grid_ibge22.overlap1d(0,200,-56,100,0) = 0.5,          '6.1.5. b=0: a outra metade';
+  ASSERT grid_ibge22.overlap1d(0,200,300,556,0) = 0,            '6.1.6. b=0: zona sem interseção';
+  ASSERT grid_ibge22.overlap1d(0,1000,0,1000,0) = 1,            '6.1.7. b=0: zona igual à célula';
+  FOR s IN SELECT unnest(array[0, 50, 200, 1000]) LOOP
+    ASSERT abs( (SELECT sum(grid_ibge22.overlap1d(0,1000,k*256.0,(k+1)*256.0,s)) FROM generate_series(-10,10) k) - 1 ) < 1e-9,
+           format('6.1.8. conservação: soma das frações num eixo = 1 (b=%s)', s);
   END LOOP;
+  ASSERT abs(grid_ibge22.overlap1d(0,1000,0,1000,1000) - 2.0/3) < 1e-12,
+         '6.1.1. b=W: 2/3 da massa fica na própria célula, por eixo';
+  ASSERT abs(grid_ibge22.overlap1d(0,1000,1000,2000,1000) - 1.0/6) < 1e-12,
+         '6.1.2. b=W: 1/6 vai para cada vizinha, por eixo';
+  ASSERT grid_ibge22.overlap1d(0,1000,2000,3000,1000) = 0,      '6.1.3. b=W: nada além de uma célula';
   ASSERT (SELECT (x,y) = (5031288,7774552) FROM grid_ibge22.dngs_zone_xy('0T',214,255,20)),
          '6.1.10. dngs_zone_xy: canto da zona ("0T", 214, 255) no nível 20';
   ASSERT (SELECT (x,y) = (4689016,8032088) FROM grid_ibge22.dngs_zone_xy('1',3615,1002,24)),
          '6.1.11. dngs_zone_xy: canto da zona ("1", 3615, 1002) no nível 24';
   ASSERT (SELECT (x,y) = (6909304,9872728) FROM grid_ibge22.dngs_zone_xy('2',0,0,0)),
          '6.1.12. dngs_zone_xy: a zona (0, 0) no nível da cobertura é o seu canto';
-  ASSERT abs(1 - grid_ibge22.overlap1d(0,200,0,200,5)^2 - 0.0399) < 0.001,
-         '6.1.9. σ=5 m: cerca de 4% de troca com vizinhas numa célula de 200 m';
 END;
 $tests$ LANGUAGE plpgsql;
 
