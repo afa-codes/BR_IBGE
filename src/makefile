@@ -27,6 +27,7 @@ help:
 	@echo " * censo2022_toZip, censo2010_toZip: gravam o CSV zipado em /tmp"
 	@echo " * dngs2022: (re)instala as funções de conversão para a grade DNGS (já incluído em censo2022)"
 	@echo " * dngs2022_check: verifica a partição da cobertura DNGS (lento)"
+	@echo " * dngs2022_png_l18, dngs2022_png_l20: mapas PNG da tabela dngs_censo2022 em /tmp"
 	@echo "Outros: api, validate, censo2010_checksums, grid_toGeoJSON, censo2010_clean"
 	@echo "Compatibilidade: all1 = censo2010_fromOrig, all2 = censo2010"
 
@@ -73,6 +74,14 @@ dngs2022:
 dngs2022_check:
 	@echo "-- verificação de partição da cobertura DNGS (varre a grade IBGE, demora alguns minutos)"
 	psql $(PG) -c "SELECT grid_ibge22.dngs_check_partition(12)"
+
+dngs2022_png_l18:
+	@echo "-- mapa PNG da população no nível DNGS 18 (requer postgis_raster e fwa_br)"
+	DB="$(PG)" OUT=/tmp/dngs2022_l18.png bash step9b_dngs2022-buildPNG-l18.sh
+
+dngs2022_png_l20:
+	@echo "-- mapa PNG da população no nível DNGS 20, cores comparáveis à grade IBGE de 1 km"
+	DB="$(PG)" OUT=/tmp/dngs2022_l20.png bash step9c_dngs2022-buildPNG-l20.sh
 
 ## Censo 2022 (schema grid_ibge22; originais em orig_ibge22):
 
@@ -173,6 +182,6 @@ censo2010_clean_files:
 	rm -r /tmp/sandbox/ibge_grade/
 
 .PHONY: default help all censo2022 censo2010 censo2022_fromOrig censo2010_fromOrig all1 all2 \
-	sql_prepare api dngs2022 dngs2022_check grid22_lib grid22_fromZip grid22_asserts grid22_orig_get grid22_fromOrig grid22_homolog \
+	sql_prepare api dngs2022 dngs2022_check dngs2022_png_l18 dngs2022_png_l20 grid22_lib grid22_fromZip grid22_asserts grid22_orig_get grid22_fromOrig grid22_homolog \
 	censo2022_toZip grid10_lib grid10_fromZip grid10_asserts grid10_orig_get grid10_fromOrig grid10_homolog \
 	censo2010_toZip censo2010_checksums grid_toGeoJSON validate censo2010_clean censo2010_clean_sql censo2010_clean_files

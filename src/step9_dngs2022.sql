@@ -23,11 +23,11 @@
 --   CREATE TABLE grid_ibge22.dngs_censo2022 AS
 --     SELECT fwa_br.encode(z.x, z.y, t.level) AS gid, t.pop, t.dom_ocu, t.pop_dp, t.dom_ocu_dp
 --     FROM (
---       SELECT * FROM grid_ibge22.dngs_from_ibge(5, 1024, 1024, 20, 1.0, true)
+--       SELECT * FROM grid_ibge22.dngs_from_ibge(5, 1024, 1024, 20, 0.5, true)
 --       UNION ALL
---       SELECT * FROM grid_ibge22.dngs_from_ibge(6, 256, 256, 24, 1.0, true)
+--       SELECT * FROM grid_ibge22.dngs_from_ibge(6, 256, 256, 24, 0.5, true)
 --       UNION ALL
---       SELECT * FROM grid_ibge22.dngs_nulls(20, 1000.0)
+--       SELECT * FROM grid_ibge22.dngs_nulls(20, 500.0)
 --     ) t,
 --     LATERAL grid_ibge22.dngs_zone_xy(t.cover_id, t.i, t.j, t.level) z;
 --   ALTER TABLE grid_ibge22.dngs_censo2022 ADD PRIMARY KEY (gid);
@@ -83,8 +83,8 @@ INSERT INTO grid_ibge22.dngs_cover (cover_id, x0, y0, sx, sy) VALUES
 -- O remédio é reconstruir a densidade de forma contínua antes de integrar nas zonas: a população de
 -- cada célula IBGE de lado W é espalhada pela convolução da própria célula com um núcleo triangular
 -- de meia-largura b = p_suav·W (o triângulo é a convolução de duas caixas de largura b). Com p_suav = 1
--- a densidade é um B-spline quadrático por eixo, que anula as frequências da grade IBGE e
--- praticamente elimina o batimento. Cada célula conserva a sua massa total (Σf = 1); o custo é espalhar
+-- a densidade é um B-spline quadrático por eixo, que anula as frequências da grade IBGE; na prática,
+-- p_suav = 0,5 (padrão) já leva o batimento ao nível do ruído espalhando bem menos a população. Cada célula conserva a sua massa total (Σf = 1); o custo é espalhar
 -- a população até b metros além da célula (desvio-padrão do núcleo: b/√6 ≈ 0,41·W por eixo).
 -- Com p_suav = 0 o método é a ponderação por área usual.
 --
@@ -120,8 +120,8 @@ CREATE FUNCTION grid_ibge22.dngs_from_ibge(
   p_dx int,                    -- largura da zona DNGS de destino (m), potência de 2
   p_dy int,                    -- altura da zona DNGS de destino (m), potência de 2
   p_level int,                 -- nível DNGS correspondente (ex.: 1024x1024 = 20; 256x256 = 24)
-  p_suav float8 DEFAULT 1.0,   -- meia-largura do núcleo de suavização, em fração do lado da célula IBGE;
-                               -- 1 = anti-aliasing recomendado; 0 = ponderação por área pura
+  p_suav float8 DEFAULT 0.5,   -- meia-largura do núcleo de suavização, em fração do lado da célula IBGE;
+                               -- 0,5 = recomendado; 1 = B-spline quadrático; 0 = ponderação por área pura
   p_dp boolean DEFAULT false   -- calcula os desvios-padrão (senão pop_dp e dom_ocu_dp saem NULL)
 ) RETURNS TABLE (
   cover_id text,
@@ -190,7 +190,7 @@ COMMENT ON FUNCTION grid_ibge22.dngs_from_ibge
 -- A pegada da grade IBGE é a união das suas células de 1 km (inclusive as subdivididas em 200 m).
 --
 -- p_margin: amplia a pegada em metros, para ficar coerente com o espalhamento da suavização em
--- dngs_from_ibge (use p_suav·1000, ex. 1000 para p_suav = 1; 0 quando p_suav for 0).
+-- dngs_from_ibge (use p_suav·1000, ex. 500 para p_suav = 0,5; 0 quando p_suav for 0).
 
 DROP FUNCTION IF EXISTS grid_ibge22.dngs_nulls(int, float8);
 CREATE FUNCTION grid_ibge22.dngs_nulls(
@@ -285,11 +285,11 @@ COMMENT ON FUNCTION grid_ibge22.dngs_zone_xy
 --   CREATE TABLE grid_ibge22.dngs_censo2022 AS
 --     SELECT fwa_br.encode(z.x, z.y, t.level) AS gid, t.pop, t.dom_ocu, t.pop_dp, t.dom_ocu_dp
 --     FROM (
---       SELECT * FROM grid_ibge22.dngs_from_ibge(5, 1024, 1024, 20, 1.0, true)
+--       SELECT * FROM grid_ibge22.dngs_from_ibge(5, 1024, 1024, 20, 0.5, true)
 --       UNION ALL
---       SELECT * FROM grid_ibge22.dngs_from_ibge(6, 256, 256, 24, 1.0, true)
+--       SELECT * FROM grid_ibge22.dngs_from_ibge(6, 256, 256, 24, 0.5, true)
 --       UNION ALL
---       SELECT * FROM grid_ibge22.dngs_nulls(20, 1000.0)
+--       SELECT * FROM grid_ibge22.dngs_nulls(20, 500.0)
 --     ) t,
 --     LATERAL grid_ibge22.dngs_zone_xy(t.cover_id, t.i, t.j, t.level) z;
 --   ALTER TABLE grid_ibge22.dngs_censo2022 ADD PRIMARY KEY (gid);
