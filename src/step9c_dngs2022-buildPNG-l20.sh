@@ -3,8 +3,10 @@
 # com as MESMAS cores absolutas do mapa original de 1 km do IBGE: os pontos da paleta são
 # os percentis das células IBGE de 1 km, convertidos para a área da zona (×1,048576).
 # Assim, a mesma cor indica a mesma densidade nos dois mapas.
-DB=${DB:-"-U postgres -d br_grid"}
-OUT=grade_l20.png
+# Uso: make dngs2022_png_l20 (ou: DB=postgres://usuario@servidor/base OUT=arquivo.png bash step9c_dngs2022-buildPNG-l20.sh)
+set -o pipefail   # falha do psql interrompe o script (e o make), em vez de gerar PNG vazio
+DB=${DB:-postgres://postgres@localhost/ibge}
+OUT=${OUT:-/tmp/dngs2022_l20.png}
 
 psql $DB -qAt -v ON_ERROR_STOP=1 <<'EOF' | base64 -d > "$OUT"
 SET postgis.gdal_enabled_drivers = 'PNG';
@@ -41,4 +43,6 @@ SELECT encode(ST_AsPNG(ST_ColorMap(
   1, (SELECT txt FROM cmap), 'INTERPOLATE')), 'base64');
 EOF
 
+status=$?
 file "$OUT"
+exit $status

@@ -297,10 +297,10 @@ Use no terminal, a partir desta pasta, o comando `make help` para listar os _tar
 Na pasta anterior, em [/src/README.md](../README.md), as versões e configurações necessárias são detalhadas.
 
 ### Instalando somente o zip
-Recomenda-se o mais simples, que é obter a **Grade Estatística IBGE Compacta** diretamente a partir do CSV zipado desta distribuição git. O `make` sem _target_ instala o censo mais recente, 2022:
+Recomenda-se o mais simples, que é obter a **Grade Estatística IBGE Compacta** diretamente a partir do CSV zipado desta distribuição git. O `make censo2022` instala o censo mais recente (o `make` sem _target_ só lista os alvos):
 
 ```sh
-make              # o mesmo que make censo2022
+make censo2022    # Censo 2022, no schema grid_ibge22
 make censo2010    # Censo 2010, no schema grid_ibge10
 make all          # os dois censos, após confirmação (ou make all CONFIRM=s)
 ```
@@ -369,7 +369,7 @@ cd grid-tests/src/BR_new
 make
 ```
 
-O `make` sem target instala o Censo 2022; `make help` lista as opções. Para rodar um target específico usar `make nomeTarget`.
+O `make` sem target (ou `make help`) lista as opções; `make censo2022` instala o Censo 2022. Para rodar um target específico usar `make nomeTarget`.
 Para rodar com outra base ou outra URI de conexão com PostreSQL server, usar por exemplo <br/>`make pg_db=outraBase pg_uri=outraConexao nomeTarget`.
 
 ### Homologação

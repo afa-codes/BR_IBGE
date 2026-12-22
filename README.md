@@ -174,7 +174,7 @@ nível | lado | células 2010 | células 2022 | população 2022 | domicílios o
 
 No nível *L5*, 8.641.084 células são originais e 219.469 são totalizações (`is_cache`) das células de 200&nbsp;m; o nível *L6* contém apenas células originais. A homologação (`src/step7_homolog2022.sql`) confirmou, em todos os quadrantes, que o centro deduzido do nome de cada célula coincide com o centroide da geometria original do IBGE, e que a conversão nome→*gid*→nome é exata, validando para 2022 a heurística de nomenclatura descrita acima.
 
-Cada censo ocupa seu próprio *schema* SQL, `grid_ibge22` e `grid_ibge10`, e ambos podem coexistir na mesma base. Na pasta `src`, o `make` sem *target* instala o Censo 2022 a partir do zip; `make censo2010` instala o de 2010, e `make all` instala os dois, após confirmação. Para reproduzir a partir dos originais do IBGE, use `make censo2022_fromOrig`, que carrega os *shapefiles* no *schema* `orig_ibge22`; `make censo2022_toZip` gera o CSV zipado. Detalhes em [src/README](src/README.md#instalação).
+Cada censo ocupa seu próprio *schema* SQL, `grid_ibge22` e `grid_ibge10`, e ambos podem coexistir na mesma base. Na pasta `src`, `make censo2022` instala o Censo 2022 a partir do zip (o `make` sem *target* só lista os alvos); `make censo2010` instala o de 2010, e `make all` instala os dois, após confirmação. Para reproduzir a partir dos originais do IBGE, use `make censo2022_fromOrig`, que carrega os *shapefiles* no *schema* `orig_ibge22`; `make censo2022_toZip` gera o CSV zipado. Detalhes em [src/README](src/README.md#instalação).
 
 ## CONVERSÃO PARA A GRADE DNGS (DGGS-4N)
 
@@ -204,7 +204,9 @@ CREATE TABLE grid_ibge22.dngs_censo2022 AS
 ALTER TABLE grid_ibge22.dngs_censo2022 ADD PRIMARY KEY (gid);
 ```
 
-Os testes das funções de suavização rodam a cada instalação; a verificação de que as zonas `NULL` e as zonas cobertas pela grade do IBGE particionam exatamente as células de cobertura é feita por `make dngs2022_check` (varre a grade IBGE e leva alguns minutos). A soma de `pop` das duas primeiras partes deve ser 203.002.064 habitantes; a diferença, se houver, é a população fora das células de cobertura. Em um computador comum, a passada das células de 1 km levou cerca de 6 minutos com a ponderação por área pura; a suavização multiplica esse tempo por cerca de 3, pois cada célula atinge mais zonas.
+Os testes das funções de suavização rodam a cada instalação; a verificação de que as zonas `NULL` e as zonas cobertas pela grade do IBGE particionam exatamente as células de cobertura é feita por `make dngs2022_check` (varre a grade IBGE e leva alguns minutos). A soma de `pop` das duas primeiras partes deve ser 203.002.064 habitantes; a diferença, se houver, é a população fora das células de cobertura. A conversão completa é demorada: no servidor do projeto, com `p_suav = 1`, levou cerca de 3 horas; convém rodá-la em segundo plano (por exemplo com `nohup psql ... -f arquivo.sql > arquivo.log 2>&1 &`).
+
+Para inspeção visual, `make dngs2022_png_l18` e `make dngs2022_png_l20` geram em `/tmp` mapas PNG da população com um pixel por zona dos níveis 18 (4096 m) e 20 (1024 m), a partir da tabela `grid_ibge22.dngs_censo2022` (scripts `step9b` e `step9c`; requerem a extensão `postgis_raster` e o *framework* `fwa_br`). As cores seguem os percentis da população, numa escala azul → vermelho; no nível 20 os pontos de cor são os percentis das células de 1 km do IBGE, de modo que o mapa é diretamente comparável ao da grade original. Zonas com menos de meia pessoa ficam transparentes no desenho.
 
 ## DECISÕES DE PROJETO
 

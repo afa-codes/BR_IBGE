@@ -1,7 +1,9 @@
 #!/bin/bash
 # Renderiza a população do Censo 2022 na grade DNGS de nível 18 (pixel de 4.096 m)
-DB=${DB:-"-U postgres -d br_grid"}
-OUT=grade_l18.png
+# Uso: make dngs2022_png_l18 (ou: DB=postgres://usuario@servidor/base OUT=arquivo.png bash step9b_dngs2022-buildPNG-l18.sh)
+set -o pipefail   # falha do psql interrompe o script (e o make), em vez de gerar PNG vazio
+DB=${DB:-postgres://postgres@localhost/ibge}
+OUT=${OUT:-/tmp/dngs2022_l18.png}
 
 psql $DB -qAt -v ON_ERROR_STOP=1 <<'EOF' | base64 -d > "$OUT"
 SET postgis.gdal_enabled_drivers = 'PNG';
@@ -32,4 +34,6 @@ SELECT encode(ST_AsPNG(ST_ColorMap(
   1, (SELECT txt FROM cmap), 'INTERPOLATE')), 'base64');
 EOF
 
+status=$?
 file "$OUT"
+exit $status
