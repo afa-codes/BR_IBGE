@@ -29,12 +29,12 @@ Todas as tarefas do projeto são executadas pelo `make`, na pasta `src`, sobre u
 git lfs install
 git clone https://github.com/afa-codes/BR_IBGE
 cd BR_IBGE/src
-make            # carrega a Grade Compacta do Censo 2022 (o mesmo que: make censo2022)
+make censo2022   # carrega a Grade Compacta do Censo 2022
 ```
 
 Tarefa | Comando (na pasta `src`)
 -------|-------------------------
-Carregar o Censo 2022 a partir do zip (padrão), no *schema* `grid_ibge22` | `make` ou `make censo2022`
+Carregar o Censo 2022 a partir do zip (padrão), no *schema* `grid_ibge22` | `make censo2022`
 Carregar o Censo 2010 a partir do zip, no *schema* `grid_ibge10` | `make censo2010`
 Carregar os dois censos na mesma base (pede confirmação) | `make all` &nbsp; ou &nbsp; `make all CONFIRM=s`
 Reconstruir a partir dos *shapefiles* originais do IBGE, com homologação | `make censo2022_fromOrig` &nbsp; ou &nbsp; `make censo2010_fromOrig`
@@ -43,7 +43,7 @@ Gravar a Grade Compacta como CSV zipado em `/tmp` | `make censo2022_toZip` &nbsp
 Verificar a partição da cobertura DNGS (lento) | `make dngs2022_check`
 Reinstalar só a API (`api.resolver_geo_uri`) | `make api`
 Validar o `datapackage.yaml` (requer *frictionless*) | `make validate`
-Listar todos os alvos | `make help`
+Listar todos os alvos | `make help` ou apenas `make`
 
 Por *default* a base é `ibge` em `postgres://postgres@localhost`; para outra base ou conexão, por exemplo: `make pg_db=outraBase pg_uri=postgres://usuario@servidor censo2022`. Cada censo ocupa seu próprio *schema*, de modo que os dois podem coexistir na mesma base e a recarga de um não afeta o outro. Detalhes da instalação e dos *scripts* em [src/README](src/README.md#instalação).
 

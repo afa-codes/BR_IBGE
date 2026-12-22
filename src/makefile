@@ -9,15 +9,16 @@ PG=$(pg_uri)/$(pg_db)
 LIB10=sed -E 's/\bgrid_ibgeXX\b/grid_ibge10/g'
 LIB22=sed -E 's/\bgrid_ibgeXX\b/grid_ibge22/g'
 
-## Alvo padrão: o censo mais recente.
-default: censo2022
+default: help
 
 help:
 	@echo "------------"
 	@echo "Grade Estatística IBGE Compacta - base '$(pg_db)' (mude com pg_db=NomeDaBase)"
 	@echo "------------"
+	@echo "make alvo"
+	@echo ""
 	@echo "Alvos principais:"
-	@echo " * make (sem alvo) ou make censo2022: carrega o Censo 2022 a partir do zip (schema grid_ibge22)"
+	@echo " * censo2022: carrega o Censo 2022 a partir do zip (schema grid_ibge22)"
 	@echo " * censo2010: carrega o Censo 2010 a partir do zip (schema grid_ibge10)"
 	@echo " * all: carrega os dois censos, após confirmação (ou: make all CONFIRM=s)"
 	@echo "Reconstrução a partir dos originais do IBGE (download dos shapefiles, demora):"
